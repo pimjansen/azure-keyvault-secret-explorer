@@ -16,7 +16,7 @@
 # It listens on 127.0.0.1 only: the app acts with your Azure identity.
 set -euo pipefail
 
-IMAGE="${KV_IMAGE:-CHANGE-ME/azure-keyvault-explorer:latest}"
+IMAGE="${KV_IMAGE:-ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest}"
 PORT="${KV_PORT:-4280}"
 NAME="kv-explorer"
 VOLUME="kv-explorer-data"
@@ -31,10 +31,6 @@ open_browser() {
 running() { [ "$(docker inspect -f '{{.State.Running}}' "$NAME" 2>/dev/null)" = "true" ]; }
 
 start() {
-  if [[ "$IMAGE" == CHANGE-ME/* ]]; then
-    echo "kv: no image configured. Set KV_IMAGE (e.g. KV_IMAGE=azure-keyvault-explorer:local after 'task docker:build')." >&2
-    exit 1
-  fi
   if [ ! -f "$HOME/.azure/msal_token_cache.json" ]; then
     echo "kv: no Azure CLI login found in ~/.azure. Run 'az login' first." >&2
     exit 1

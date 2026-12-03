@@ -26,22 +26,9 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 
-export type Language = "JSON" | "Key = value" | "Plain text";
+import { type Language, detectLanguage } from "~/lib/detect-language";
 
-/** Picks highlighting from the content. Never changes the content itself. */
-export function detectLanguage(doc: string): Language {
-  const trimmed = doc.trim();
-  if (/^[[{]/.test(trimmed)) {
-    try {
-      JSON.parse(trimmed);
-      return "JSON";
-    } catch {
-      // not JSON after all
-    }
-  }
-  if (/^\s*[A-Za-z_][\w.-]*\s*[=:]/m.test(doc)) return "Key = value";
-  return "Plain text";
-}
+export type { Language };
 
 function languageExtension(language: Language): Extension {
   if (language === "JSON") return json();

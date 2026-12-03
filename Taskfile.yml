@@ -2,8 +2,9 @@
 version: "3"
 
 vars:
-  # Docker Hub repository to publish to: set this once (or pass IMAGE=... on the command line).
-  IMAGE: '{{.IMAGE | default "CHANGE-ME/azure-keyvault-explorer"}}'
+  # Public image on GitHub Container Registry, normally published by .github/workflows/release.yml
+  # when a version tag (v1.2.3) is pushed. Override with IMAGE=... on the command line.
+  IMAGE: '{{.IMAGE | default "ghcr.io/pimjansen/azure-keyvault-secret-explorer"}}'
   LOCAL_IMAGE: azure-keyvault-explorer:local
   VERSION:
     sh: node -p "require('./package.json').version"
@@ -43,10 +44,22 @@ tasks:
     cmds:
       - pnpm start
 
-  check:
-    desc: Typecheck and build (run before calling a change done)
+  lint:
+    desc: Run ESLint
     cmds:
+      - pnpm lint
+
+  test:
+    desc: Run the unit tests (Vitest)
+    cmds:
+      - pnpm test
+
+  check:
+    desc: Lint, typecheck, test and build, like CI (run before calling a change done)
+    cmds:
+      - task: lint
       - task: typecheck
+      - task: test
       - task: build
 
   clean:
@@ -68,7 +81,7 @@ tasks:
 
   docker:run:
     desc: Build and run the local image the way `kv` does (port 4280, opens the browser)
-    deps: [docker:build]
+    deps: ["docker:build"]
     cmds:
       - KV_IMAGE={{.LOCAL_IMAGE}} ./scripts/kv
 
@@ -78,9 +91,10 @@ tasks:
       - ./scripts/kv stop
 
   docker:login:
-    desc: Log in to Docker Hub
+    desc: Log in to ghcr.io with your GitHub CLI login (only needed for docker:publish)
     cmds:
-      - docker login
+      - gh auth refresh -h github.com -s write:packages
+      - gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
 
   docker:builder:
     desc: Create the multi-platform buildx builder (once)
@@ -91,12 +105,10 @@ tasks:
       - docker buildx create --name {{.BUILDER}} --driver docker-container
 
   docker:publish:
-    desc: Build for amd64 + arm64 and push {{.IMAGE}}:{{.VERSION}} and :latest to Docker Hub
-    deps: [docker:builder]
-    prompt: Publish {{.IMAGE}}:{{.VERSION}} and {{.IMAGE}}:latest to Docker Hub?
+    desc: "Manual fallback for `task release`: build amd64 + arm64 on this machine and push {{.IMAGE}}:<version> and :latest"
+    deps: ["docker:builder"]
+    prompt: Publish {{.IMAGE}}:{{.VERSION}} and {{.IMAGE}}:latest from this machine?
     preconditions:
-      - sh: '! echo "{{.IMAGE}}" | grep -q "^CHANGE-ME/"'
-        msg: Set IMAGE in Taskfile.yml (or run `task docker:publish IMAGE=yourname/azure-keyvault-explorer`).
       - sh: '! docker manifest inspect {{.IMAGE}}:{{.VERSION}} >/dev/null 2>&1'
         msg: "{{.IMAGE}}:{{.VERSION}} is already published. Raise the version in package.json first."
     cmds:
@@ -106,6 +118,21 @@ tasks:
         --platform {{.PLATFORMS}}
         -t {{.IMAGE}}:{{.VERSION}} -t {{.IMAGE}}:latest
         --push .
+
+  release:
+    desc: Tag the current commit with the package.json version (vX.Y.Z) and push it; GitHub Actions publishes the image
+    prompt: Create and push tag v{{.VERSION}} (publishes {{.IMAGE}}:{{.VERSION}} and :latest)?
+    preconditions:
+      - sh: test -z "$(git status --porcelain)"
+        msg: Commit your changes first.
+      - sh: '! git rev-parse -q --verify refs/tags/v{{.VERSION}} >/dev/null'
+        msg: Tag v{{.VERSION}} exists already. Raise the version in package.json first.
+      - sh: git merge-base --is-ancestor HEAD @{upstream}
+        msg: Push the current commit first (git push).
+    cmds:
+      - git tag -a v{{.VERSION}} -m "v{{.VERSION}}"
+      - git push origin v{{.VERSION}}
+      - echo "Follow the build at $(gh repo view --json url --jq .url)/actions"
 
   kv:alias:
     desc: Print the line to add to ~/.zshrc for the `kv` command

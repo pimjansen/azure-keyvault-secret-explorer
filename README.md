@@ -11,11 +11,11 @@ It acts with **your** Azure identity and has no login of its own, so it is meant
 
 ## Run it with Docker (`kv`)
 
-Requirements: Docker, the Azure CLI, and `az login`.
+Requirements: Docker, the Azure CLI, and `az login`. The image is public (`ghcr.io/pimjansen/azure-keyvault-secret-explorer`, linux/amd64 and linux/arm64), so no registry login is needed.
 
 ```sh
 # once: put the kv command in your shell
-echo 'alias kv="KV_IMAGE=<dockerhub-user>/azure-keyvault-explorer:latest /path/to/azure-keyvault-explorer/scripts/kv"' >> ~/.zshrc
+echo 'alias kv="KV_IMAGE=ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest /path/to/azure-keyvault-explorer/scripts/kv"' >> ~/.zshrc
 # or, from this repository:  task kv:alias
 
 kv          # start (if needed) and open http://localhost:4280
@@ -32,7 +32,7 @@ docker run -d --name kv-explorer \
   -p 127.0.0.1:4280:3000 \
   -v "$HOME/.azure:/azure" \
   -v kv-explorer-data:/data \
-  <dockerhub-user>/azure-keyvault-explorer:latest
+  ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest
 ```
 
 - `~/.azure` is mounted so the Azure CLI inside the container reuses your login and refreshes its tokens. The image contains the Azure CLI for this, which is why it is large (about 1.3 GB).
@@ -53,20 +53,30 @@ Node 26 and pnpm are required (enforced). [Task](https://taskfile.dev) wraps the
 ```sh
 task install     # pnpm install
 task dev         # dev server
-task check       # typecheck + production build
+task lint        # ESLint
+task test        # unit tests (Vitest; Azure is mocked, no login needed)
+task check       # lint + typecheck + tests + production build, like CI
 task docker:run  # build the image for this machine and start it like kv does
 task             # list all tasks
 ```
 
 Locally (without Docker) the app uses your `az login` directly.
 
-## Publishing to Docker Hub
+## CI and releases
+
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: ESLint, typecheck, the Vitest unit tests and the build, and it builds the Docker image and checks that it starts.
+- **Releases** (`.github/workflows/release.yml`) publish the image to the GitHub Container Registry when a version tag is pushed: `:1.2.3`, `:1.2`, `:1` and `:latest`, for linux/amd64 and linux/arm64.
+
+To release:
 
 ```sh
-task docker:login
-task docker:publish            # builds linux/amd64 + linux/arm64, pushes :<version> and :latest
+# 1. set "version" in package.json, commit and push
+# 2. tag that commit and push the tag:
+task release        # = git tag -a v<version> && git push origin v<version>
 ```
 
-Set `IMAGE` in `Taskfile.yml` to your Docker Hub repository first. The version comes from `package.json`. Publishing refuses to overwrite a version that is already on Docker Hub.
+The workflow fails if the tag does not match the version in `package.json`. The first time, check that the package is public: GitHub may create it as private. The workflow warns when it is not, and you change it once under *Package settings → Change visibility*.
+
+Manual fallback, building on your own machine: `task docker:login`, then `task docker:publish`.
 
 See `AGENTS.md` for the architecture, decisions and the change log.

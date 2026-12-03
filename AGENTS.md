@@ -28,8 +28,11 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 | Language | TypeScript 5.9, `strict` |
 | Runtime | **Node 26 only** (`engines.node: ">=26 <27"`, `.nvmrc`) |
 | Package manager | **pnpm 12.23.0 only** (`packageManager` in `package.json`) |
-| Container | `Dockerfile`: build stage `node:26-trixie-slim` (on `$BUILDPLATFORM`, pnpm via `npm i -g`, Node 26 has no Corepack); runtime `mcr.microsoft.com/azure-cli:2.93.0` (Azure Linux) plus the `node` binary copied from `node:26-trixie-slim` and `libatomic`. ~1.3 GB, almost all Azure CLI. Published multi-arch (amd64 + arm64) with buildx |
+| Container | `Dockerfile`: build stage `node:26-trixie-slim` (on `$BUILDPLATFORM`, pnpm via `npm i -g`, Node 26 has no Corepack); runtime `mcr.microsoft.com/azure-cli:2.93.0` (Azure Linux) plus the `node` binary copied from `node:26-trixie-slim` and `libatomic`. ~1.3 GB, almost all Azure CLI. Published multi-arch (amd64 + arm64) as the public image `ghcr.io/pimjansen/azure-keyvault-secret-explorer` |
+| Lint | ESLint 10 (flat config, `eslint.config.js`): `@eslint/js` recommended, `typescript-eslint` recommended, `eslint-plugin-react-hooks` 7 recommended (React Compiler rules; `exhaustive-deps` as error). `app/components/ui/` (generated) is not linted. No jsx-a11y: it does not support ESLint 10 yet |
+| Tests | Vitest 5 (`vitest.config.ts`, separate from `vite.config.ts`), node environment, tests next to the code as `app/**/*.test.ts` |
 | Tasks | [Task](https://taskfile.dev) 3 (`Taskfile.yml`) |
+| CI | GitHub Actions: `ci.yml` (pull requests and `main`), `release.yml` (tags `v*.*.*` to GHCR). Actions pinned to commit SHAs with the version in a comment |
 
 ## Rules
 
@@ -66,10 +69,14 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - **Request guard** (`app/lib/request-guard.server.ts`, run by the root `middleware` in `root.tsx`). The app acts with the user's own Azure login and has no sign-in, so it must only answer the user's own browser. Every request's `Host` must be `localhost`, `127.0.0.1` or `[::1]` (plus `ALLOWED_HOSTS`, comma-separated), against DNS rebinding. Non-GET/HEAD requests are refused when `Sec-Fetch-Site` is not `same-origin`/`none` or the `Origin` host differs from `Host` (CSRF). Refusals are 403. React Router's own cross-origin action check can answer 400 first; either way the action does not run. Keep both checks when adding routes or actions.
 - Recent vaults live in `.cache/keyvault/_recent.json` (`app/lib/recent-vaults.server.ts`), same folder and file mode as the snapshots, at most 10, names validated on read. A vault is recorded by the list loader only after it loaded without error (`void recordRecentVault(...)`), so typos never show up. Writes are serialised through a promise queue and atomic. The file name starts with `_`, which can never be a vault name, so it cannot clash with a snapshot.
 - **Docker**: the container reaches Azure only through the Azure CLI (`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`), with the host's `~/.azure` mounted at `/azure` (`AZURE_CONFIG_DIR`) read-write, so token refreshes are written back. That needs a plaintext MSAL cache (`~/.azure/msal_token_cache.json`), which is what `az` uses on macOS and Linux. Snapshots and recent vaults go to the `/data` volume (`KEYVAULT_CACHE_DIR=/data/keyvault`). Always publish the port on `127.0.0.1` only. The production dependencies have no native addons, which is why the build stage can run on the build platform and its `node_modules` be copied into another architecture. Re-check that when adding dependencies.
-- `scripts/kv` takes its image from `KV_IMAGE` (default `CHANGE-ME/azure-keyvault-explorer:latest`, refused) and its port from `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task kv:alias` prints the alias line with the right image and path.
-- The image version is `version` in `package.json`. `task docker:publish` pushes `IMAGE:VERSION` and `IMAGE:latest`, and refuses a version that is already published: bump `version` first.
+- `scripts/kv` takes its image from `KV_IMAGE` (default `ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest`) and its port from `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task kv:alias` prints the alias line with the right image and path.
+- The image version is `version` in `package.json`. Releasing: bump it, commit, push, then `task release` (tags `v<version>` and pushes the tag). `release.yml` refuses a tag that differs from `package.json`, runs the same checks as CI, then pushes `:<version>`, `:<major>.<minor>`, `:<major>` and `:latest` (not for pre-release tags) for amd64 + arm64 with provenance and SBOM, and warns if the package is not publicly pullable. `task docker:publish` is the manual fallback from this machine (needs `task docker:login`, which logs in to ghcr.io with `gh auth token`).
+- **CI must stay green on pull requests** (`ci.yml`): `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and an amd64 Docker build that starts the container and loads `/` (needs no Azure login). Run `task check` (the same four steps) before calling a change done.
+- **Lint**: fix findings instead of disabling rules. The React Hooks rules mean: no `ref.current` reads or writes during render (update refs in an effect), no `setState` directly in an effect body (derive the state, or set it in an event handler or async callback), and callbacks an effect must not re-run for go through `useEffectEvent` (see `useLiveSecrets` in `vault-secrets.tsx`).
+- **Tests** run without Azure: `@azure/identity` and `@azure/keyvault-secrets` are mocked with `vi.mock` (see `keyvault.server.test.ts`), and `KEYVAULT_CACHE_DIR` points to a fresh temporary folder (set in `vitest.config.ts`), so tests never touch `.cache/`. Use made-up names and values only. Keep logic testable by putting it in pure modules in `app/lib/` (as with `secret-form.server.ts` and `detect-language.ts`) instead of inside route modules or the CodeMirror module. New behaviour in `app/lib/` gets a test.
+- The repository uses **SHA-256** object format (like the GitHub repository). `actions/checkout` must be v7 or later, which detects it; older versions fail. Some other git tools do not support SHA-256 yet.
 - To test locally you need `az login`. `az keyvault list` shows the vaults your login can see.
-- Before you call a change done, run `pnpm typecheck` and `pnpm build`.
+- Before you call a change done, run `task check` (lint, typecheck, tests, build).
 
 ## Commands
 
@@ -77,17 +84,20 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 pnpm install      # install (fails if not on Node 26)
 pnpm dev          # dev server
 pnpm typecheck    # react-router typegen + tsc
+pnpm lint         # ESLint
+pnpm test         # Vitest, once (pnpm test:watch to watch)
 pnpm build        # production build to build/
 pnpm start        # serve build/ with react-router-serve (PORT=... to change port)
 
 task              # list all tasks (wrappers around the above, plus:)
-task check        # typecheck + build
+task check        # lint + typecheck + test + build, like CI
 task cache:clear  # delete saved secret lists and recent vaults (asks first)
 task docker:build # image for this machine: azure-keyvault-explorer:local
 task docker:run   # build, then start it the way kv does
 task docker:stop
-task docker:login
-task docker:publish  # multi-arch build + push of IMAGE:VERSION and :latest (asks first)
+task release      # tag v<package.json version> and push it: GitHub Actions publishes the image (asks first)
+task docker:login # ghcr.io via the GitHub CLI, only for the manual fallback
+task docker:publish  # manual fallback: multi-arch build here + push of IMAGE:VERSION and :latest (asks first)
 task kv:alias     # print the alias line for ~/.zshrc
 ```
 
@@ -109,6 +119,9 @@ app/
   lib/
     keyvault.server.ts  # credential, SecretClient per vault, SecretListing, snapshots, checkSecretTarget, readSecretDetail, saveSecret, deleteSecret, Azure error mapping
     recent-vaults.server.ts  # recent vaults list (_recent.json): record, remove, list with snapshot info
+    secret-form.server.ts    # parse + validate the edit form (parseSecretForm, parseInputDate, limits)
+    detect-language.ts       # detectLanguage() for the editor's highlighting (pure)
+    *.test.ts                # Vitest unit tests next to the code they test
     request-guard.server.ts  # Host allowlist + Origin/Sec-Fetch-Site checks
     utils.ts            # cn() (shadcn)
     vault-name.ts       # isValidVaultName(), isValidSecretName() (shared server/client)
@@ -116,7 +129,12 @@ app/
 .cache/keyvault/    # saved secret lists per vault + _recent.json (gitignored)
 .agents/skills/react-router/   # React Router reference docs for agents
 scripts/kv          # start/open/stop/update/logs/status of the Docker container
-Taskfile.yml        # dev, Docker and publish tasks
+Taskfile.yml        # dev, lint, test, Docker, release and publish tasks
+eslint.config.js    # ESLint flat config
+vitest.config.ts    # Vitest config (temp cache dir, no React Router plugin)
+.github/workflows/
+  ci.yml            # pull requests + main: lint, typecheck, test, build, Docker build + start
+  release.yml       # tags v*.*.*: checks, then multi-arch image to GHCR
 react-router.config.ts
 vite.config.ts
 pnpm-workspace.yaml # pnpm settings (engineStrict)
@@ -127,7 +145,8 @@ README.md           # user-facing: running with kv, security, development, publi
 
 ## Decisions
 
-- **2026-12-03:** The app is published as a Docker image on Docker Hub and started with a personal `kv` alias that runs the container and opens the browser (the user's wish). The Docker Hub repository is not chosen yet (see Open questions).
+- **2026-12-03:** The code is a **public** GitHub repository (`pimjansen/azure-keyvault-secret-explorer`, SHA-256). The image is published **publicly on GHCR** (`ghcr.io/pimjansen/azure-keyvault-secret-explorer`, amd64 + arm64) by GitHub Actions on version tags, with the built-in `GITHUB_TOKEN` (the user's choice; replaces the Docker Hub plan). The `kv` alias runs it and opens the browser.
+- **2026-12-03:** Every pull request must pass CI (`ci.yml`): lint, typecheck, tests, build and a Docker build that starts (the user's wish).
 - **2026-12-03:** Inside the container, Azure access goes through the Azure CLI installed in the image, using the host's mounted `~/.azure` (the user's choice, over passing tokens or a service principal). The price is a ~1.3 GB image.
 - **2026-12-03:** The app only serves `localhost` and refuses cross-site writes (request guard), because it acts with the user's own Azure identity.
 - **2026-12-03:** Recent vaults on the start page, removable by hand (the user's wish). Stored server-side next to the snapshots, not in the browser, so they survive in the Docker volume.
@@ -148,6 +167,27 @@ README.md           # user-facing: running with kv, security, development, publi
 
 Newest at the top. One entry per piece of work: what changed and why.
 
+- **2026-12-03:** Added ESLint and Vitest, so CI lints and tests (the user's wish).
+  - **ESLint fixes:** ESLint found 9 problems, now fixed:
+    - `secret-value-editor.tsx` wrote refs during render; they are now set in effects.
+    - `useLiveSecrets` reset its state in an effect. It now derives the state from the loader result, and its stream updates are tagged with the result they belong to. The "refresh done" handler is a `useEffectEvent`, so the changing revalidator cannot restart the stream.
+    - The delete dialog closed via `setState` in an effect; it now closes after `await fetcher.submit(...)` in the click handler.
+    - Template leftovers in `entry.server.tsx` and `home.tsx`.
+  - **Moved code:** the edit form's parsing and validation moved to `app/lib/secret-form.server.ts`, with the same rules (byte size via `TextEncoder` instead of `Buffer`). `detectLanguage` moved to `app/lib/detect-language.ts`.
+  - **Tests:** 88 tests in 6 files:
+    - names, request guard, language detection and form validation
+    - `saveSecret`: no-op, 409, certificate, new version vs. in-place update, clearing a date or content type, disabled secrets
+    - listing and snapshots: empty pages, sorted, no values in the file, mode 0600, a failed refresh keeps the old list
+    - delete and `describeError`
+    - recent vaults: order, max 10, concurrent writes, invalid names, counts
+  - **The tests can fail:** breaking the double-hyphen rule, or storing all properties in the snapshot, made exactly the matching test fail.
+  - **Browser check:** checked in Chrome (no writes, no values shown):
+    - First load of the large test vault streams (first rows after ~2 s, then in steps to 176).
+    - Refresh keeps the list, shows a toast, and causes no extra loading loop.
+    - The delete dialog's Cancel sends nothing.
+    - The editor loads and wraps; typing enables Save; leaving asks first.
+  - **Testing note:** headless Chrome counts as a bot (`HeadlessChrome`) and gets the complete page at once. Set a normal user agent to test streaming.
+- **2026-12-03:** Added GitHub Actions. `ci.yml` (pull requests and `main`) runs lint and test when present, typecheck and build, then builds the Docker image (amd64) and checks that it serves `/`. `release.yml` (tags `v*.*.*`) checks the tag against `package.json`, runs the same checks, then pushes a multi-arch image to `ghcr.io/pimjansen/azure-keyvault-secret-explorer`. Switched `Taskfile.yml`, `scripts/kv` and the README from Docker Hub to GHCR, added `task release`, made `task docker:login` use the GitHub CLI token, quoted the task names in `deps` (older YAML parsers rejected `[docker:build]`), and added `.github` to `.dockerignore`. Checked that `actions/checkout` v7.0.1 supports SHA-256 repositories (it asks the API for the format before `git init`). Ran the CI steps locally: typecheck and build pass, and the image served `/` after 2 s. The workflows themselves have not run on GitHub yet.
 - **2026-12-03:** Prepared for a public GitHub repository. Removed internal names from this file: vault names, the other application and its identity, and its access-policy details. Converted the local git repository from SHA-1 to SHA-256 to match the GitHub repository (`git fast-export` into `git init --object-format=sha256`), and rebuilt the single commit so the removed details are not in its history.
 - **2026-12-03:** Added recent vaults, the request guard, Docker, `kv` and the Taskfile, and set `version` to 1.0.0.
   - **Recent vaults:** tested by opening vaults (they move to the top), with a typo (not recorded), and with remove (the row disappears at once; the file is updated).
@@ -156,7 +196,6 @@ Newest at the top. One entry per piece of work: what changed and why.
   - **Container:** tested with the mounted `~/.azure` against the small test vault, with the list loading via the Azure CLI credential.
   - **`scripts/kv`:** tested start, reuse of a running container, status and stop, with `open` stubbed.
   - **Docs:** rewrote `README.md` (it was still the template).
-  - **Not yet done:** publishing, because the Docker Hub repository is not known yet.
 - **2026-12-03:** Fixed the editor widening the page on long lines (fieldset min-content width). Added `min-w-0` on the form, the fieldset and the editor wrappers, and `max-width: 100%` and `overflow-x: auto` in the CodeMirror theme. Measured on a test page in the real structure with a 1,000-character line: editor 974 px wide with 8,620 px of content scrolling inside, page width unchanged (1,100 px).
 - **2026-12-03:** Replaced the textarea with CodeMirror 6 (lazy-loaded) and made the edit page open at once. The loader streams the secret, with a skeleton until it arrives. Measured on the small test vault: first byte 8 ms (was ~1.8 s), secret streamed by ~0.8 s cold, `.data` ~0.15 s warm. The invalid name 400 and `no-store` are unchanged. Checked by screenshot with dummy data in light and dark mode. One dark screenshot showed squashed line numbers, but three re-runs with a longer settle time were all aligned, so it was screenshot timing in headless Chrome.
 - **2026-12-03:** Value editor made readable. The old textarea was capped at 20 rows and wrapped long lines, so a 92-line config scrolled inside a small box. Added `SecretValueEditor` and widened the edit page from `max-w-3xl` to `max-w-5xl`. Checked by screenshot with dummy data (40 lines plus a 263-character line).
@@ -176,7 +215,7 @@ Newest at the top. One entry per piece of work: what changed and why.
 
 ## Open questions
 
-- Docker Hub repository (`namespace/name`) for the image. Until it is set, `IMAGE` in `Taskfile.yml` and the default in `scripts/kv` are the placeholder `CHANGE-ME/azure-keyvault-explorer`, and publish and `kv` refuse to run. `docker login` to Docker Hub is also still needed on this machine. Public or private repository? A public image contains no secrets or credentials, only the app.
+- No license file yet: without one, others may not reuse the public code. Which license?
 - Saving and deleting have only been tested on paths that do not write (validation, the stale-version conflict, nothing changed, the delete dialog's Cancel). A real save and a real delete against a vault have not been run yet. Which secret may be used for that is the user's call.
 
 - Should users sign in with their own Entra ID account (on-behalf-of), instead of everyone using the server's `DefaultAzureCredential` identity? This matters as soon as the app is shared or deployed.
