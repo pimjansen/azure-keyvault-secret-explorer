@@ -64,8 +64,8 @@ Locally (without Docker) the app uses your `az login` directly.
 
 ## CI and releases
 
-- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: ESLint, typecheck, the Vitest unit tests and the build, and it builds the Docker image and checks that it starts.
-- **Releases** (`.github/workflows/release.yml`) publish the image to the GitHub Container Registry when a version tag is pushed: `:1.2.3`, `:1.2`, `:1` and `:latest`, for linux/amd64 and linux/arm64.
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: ESLint, typecheck, the Vitest unit tests and the build, and it builds the Docker image natively on amd64 and on arm64 and checks that each starts.
+- **Releases** (`.github/workflows/release.yml`) publish the image to the GitHub Container Registry when a version tag is pushed: `:1.2.3`, `:1.2`, `:1` and `:latest`, for linux/amd64 and linux/arm64. Each platform is built and started natively on its own runner (no emulation) before anything is pushed.
 
 Versions follow [semantic versioning](https://semver.org), and **the git tag is the version** (`package.json` has none). To release what is on `main`:
 
