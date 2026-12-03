@@ -13,7 +13,20 @@ It acts with **your** Azure identity and has no login of its own, so it is meant
 
 Requirements: Docker, the Azure CLI, and `az login`. Nothing else: no clone of this repository. The image is public (`ghcr.io/pimjansen/azure-keyvault-secret-explorer`, linux/amd64 and linux/arm64), so no registry login is needed either.
 
-Add this function to your `~/.zshrc` (or `~/.bashrc`) once, then open a new terminal:
+Install the `kv` command (zsh or bash, macOS or Linux):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/pimjansen/azure-keyvault-secret-explorer/main/scripts/install.sh | sh
+```
+
+It downloads one file, the `kv` shell function, to `~/.config/kv/kv.sh`. It also adds one line that loads it to `~/.zshrc`, `~/.bashrc` or `~/.bash_profile` (bash on macOS). Nothing else changes. Open a new terminal afterwards.
+
+- **Update `kv`:** run the same command again.
+- **Remove it:** `curl -fsSL …/install.sh | sh -s -- --uninstall`.
+- **Read it first:** download it with `curl -fsSL …/install.sh -o install.sh`, read it, then `sh install.sh`.
+
+<details>
+<summary>Or install by hand: paste this function into your <code>~/.zshrc</code> or <code>~/.bashrc</code></summary>
 
 ```sh
 # kv: Azure Key Vault Explorer in Docker. Paste into ~/.zshrc or ~/.bashrc.
@@ -53,6 +66,8 @@ kv() {
   if command -v open >/dev/null 2>&1; then open "$url"; else xdg-open "$url" >/dev/null 2>&1 || echo "kv: open $url"; fi
 }
 ```
+
+</details>
 
 Then:
 
