@@ -169,6 +169,12 @@ README.md           # user-facing: running with kv, security, development, publi
 
 Newest at the top. One entry per piece of work: what changed and why.
 
+- **2026-12-03:** Docker images are now built natively per platform, in CI and in the release (the user's suggestion), instead of arm64 under QEMU on an amd64 runner.
+  - **Measured on the `v0.1.0` release (QEMU):** the image build took 7 min 39 s. 5 min 42 s of that was `tdnf install libatomic` emulated on arm64.
+  - **Measured natively, in CI on this branch (uncached):** amd64 1 min 32 s and arm64 1 min 55 s, in parallel. Both images started and served `/` after 2 s, on `x86_64` and `aarch64`. The arm64 image had never been started before.
+  - **Release workflow:** now checks first, then builds, starts and pushes by digest per platform, then combines both digests into one image. Not run yet: it only runs on a tag.
+  - **`v0.1.0`:** published and publicly pullable (anonymous pull: HTTP 200).
+  - **Docker build-check warning:** `SecretsUsedInArgOrEnv`, for `AZURE_TOKEN_CREDENTIALS`. A false positive: the variable only selects the Azure CLI credential and holds no secret. Left in place rather than switching the check off.
 - **2026-12-03:** `task release` now asks for the version (the user's wish: semantic versioning).
   - **Version source:** the git tag replaces `version` in `package.json` (removed; the app never read it).
   - **`scripts/release`:** offers the next patch, minor or major from the latest stable tag, or takes one as an argument, and pushes only the tag. A version commit would need its own PR once `main` is protected.
