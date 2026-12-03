@@ -1,0 +1,114 @@
+# https://taskfile.dev — run `task` to list the tasks.
+version: "3"
+
+vars:
+  # Docker Hub repository to publish to: set this once (or pass IMAGE=... on the command line).
+  IMAGE: '{{.IMAGE | default "CHANGE-ME/azure-keyvault-explorer"}}'
+  LOCAL_IMAGE: azure-keyvault-explorer:local
+  VERSION:
+    sh: node -p "require('./package.json').version"
+  PLATFORMS: linux/amd64,linux/arm64
+  BUILDER: kv-explorer-builder
+
+tasks:
+  default:
+    desc: List the tasks
+    silent: true
+    cmds:
+      - task --list
+
+  # --- development -----------------------------------------------------------
+  install:
+    desc: Install dependencies (pnpm, Node 26)
+    cmds:
+      - pnpm install
+
+  dev:
+    desc: Start the dev server
+    cmds:
+      - pnpm dev
+
+  typecheck:
+    desc: Generate route types and run tsc
+    cmds:
+      - pnpm typecheck
+
+  build:
+    desc: Production build to build/
+    cmds:
+      - pnpm build
+
+  start:
+    desc: Serve the production build (run `task build` first)
+    cmds:
+      - pnpm start
+
+  check:
+    desc: Typecheck and build (run before calling a change done)
+    cmds:
+      - task: typecheck
+      - task: build
+
+  clean:
+    desc: Remove build output and generated types
+    cmds:
+      - rm -rf build .react-router
+
+  cache:clear:
+    desc: Delete the local secret-list cache and recent vaults (.cache/)
+    prompt: Delete .cache/ (cached secret lists and recent vaults)?
+    cmds:
+      - rm -rf .cache
+
+  # --- docker ------------------------------------------------------------------
+  docker:build:
+    desc: Build the image for this machine as {{.LOCAL_IMAGE}}
+    cmds:
+      - docker build -t {{.LOCAL_IMAGE}} .
+
+  docker:run:
+    desc: Build and run the local image the way `kv` does (port 4280, opens the browser)
+    deps: [docker:build]
+    cmds:
+      - KV_IMAGE={{.LOCAL_IMAGE}} ./scripts/kv
+
+  docker:stop:
+    desc: Stop the container started by docker:run or kv
+    cmds:
+      - ./scripts/kv stop
+
+  docker:login:
+    desc: Log in to Docker Hub
+    cmds:
+      - docker login
+
+  docker:builder:
+    desc: Create the multi-platform buildx builder (once)
+    internal: true
+    status:
+      - docker buildx inspect {{.BUILDER}}
+    cmds:
+      - docker buildx create --name {{.BUILDER}} --driver docker-container
+
+  docker:publish:
+    desc: Build for amd64 + arm64 and push {{.IMAGE}}:{{.VERSION}} and :latest to Docker Hub
+    deps: [docker:builder]
+    prompt: Publish {{.IMAGE}}:{{.VERSION}} and {{.IMAGE}}:latest to Docker Hub?
+    preconditions:
+      - sh: '! echo "{{.IMAGE}}" | grep -q "^CHANGE-ME/"'
+        msg: Set IMAGE in Taskfile.yml (or run `task docker:publish IMAGE=yourname/azure-keyvault-explorer`).
+      - sh: '! docker manifest inspect {{.IMAGE}}:{{.VERSION}} >/dev/null 2>&1'
+        msg: "{{.IMAGE}}:{{.VERSION}} is already published. Raise the version in package.json first."
+    cmds:
+      - task: check
+      - >-
+        docker buildx build --builder {{.BUILDER}}
+        --platform {{.PLATFORMS}}
+        -t {{.IMAGE}}:{{.VERSION}} -t {{.IMAGE}}:latest
+        --push .
+
+  kv:alias:
+    desc: Print the line to add to ~/.zshrc for the `kv` command
+    silent: true
+    cmds:
+      - echo "alias kv=\"KV_IMAGE={{.IMAGE}}:latest {{.ROOT_DIR}}/scripts/kv\""

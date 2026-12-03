@@ -1,0 +1,13 @@
+# Dependencies and build output are recreated inside the image.
+node_modules
+build
+.react-router
+
+# Local secret-list cache and recent vaults: never put these in an image.
+.cache
+
+# Not needed in the image.
+.agents
+*.md
+Taskfile.yml
+scripts

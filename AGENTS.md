@@ -1,0 +1,195 @@
+# Azure Key Vault Explorer: agent instructions
+
+Read this file before you start work. It holds the project's scope, the stack, its rules and a log of what has been done. Keep it current: see "Keeping this file up to date" at the end.
+
+## Scope
+
+A web application for browsing and managing Azure Key Vault content (secrets, keys and certificates).
+
+**Built so far:**
+- Listing all secrets in one vault: names and metadata only, **never values**. Enter a vault name on `/`, which redirects to `/vaults/:vaultName/secrets`. On the first visit to a vault, the first secrets show after about 1-2 s and the rest stream in. The complete list is then saved on the server (memory + disk) and shown instantly on later visits, also after a restart. It changes only when someone presses Refresh: the saved list stays visible with a "Refreshing… N fetched" count until the new list is complete.
+
+- Editing and **saving** a secret: the wrench icon on each row opens `/vaults/:vaultName/secrets/:secretName`. It has the value (hidden until "Show value"), content type, enabled, activation and expiration dates (UTC), and tags. Certificate-backed secrets are read-only, and disabled secrets show no value (Key Vault refuses to return it).
+- **Deleting** a secret: the trash icon on each row asks for confirmation in a dialog, then soft-deletes. Never purges.
+- **Recent vaults** on the start page, under the input: the last 10 opened vaults (newest first), each with its saved secret count and fetch time, and an X to remove it from the list (only from the list: the saved secret list stays).
+- **Docker image + `kv` command**: the image includes the Azure CLI and uses the host's `az login` (mounted `~/.azure`). `scripts/kv` starts it on `127.0.0.1:4280` and opens the browser. `Taskfile.yml` holds the dev, Docker and publish tasks.
+
+**Not built yet:** creating secrets, version history, recovering deleted secrets, keys, certificates, listing vaults. Record new scope under "Decisions" as it is agreed.
+
+## Stack
+
+| Part | Choice |
+| --- | --- |
+| Framework | React Router 8.5, **framework mode** (`@react-router/dev`, `react-router.config.ts`) |
+| Rendering | SSR on (`ssr: true` in `react-router.config.ts`) |
+| UI | React 19, Tailwind CSS 4 (Vite plugin, `app/app.css`), **shadcn/ui** (style `radix-nova`, Radix base, neutral, `components.json`), lucide-react icons, Sonner toasts, Geist font (bundled) |
+| Azure | `@azure/identity` (`DefaultAzureCredential`), `@azure/keyvault-secrets` (`SecretClient`), server-side only |
+| Build | Vite 8 |
+| Language | TypeScript 5.9, `strict` |
+| Runtime | **Node 26 only** (`engines.node: ">=26 <27"`, `.nvmrc`) |
+| Package manager | **pnpm 12.23.0 only** (`packageManager` in `package.json`) |
+| Container | `Dockerfile`: build stage `node:26-trixie-slim` (on `$BUILDPLATFORM`, pnpm via `npm i -g`, Node 26 has no Corepack); runtime `mcr.microsoft.com/azure-cli:2.93.0` (Azure Linux) plus the `node` binary copied from `node:26-trixie-slim` and `libatomic`. ~1.3 GB, almost all Azure CLI. Published multi-arch (amd64 + arm64) with buildx |
+| Tasks | [Task](https://taskfile.dev) 3 (`Taskfile.yml`) |
+
+## Rules
+
+- **The repository is public.** Never write internal names into it: vault names, subscription, tenant or identity names, other company applications, registry names, or anything read from a real vault. Describe test runs neutrally (for example "the small test vault"). The `.cache/` folder holds real vault metadata and stays out of git and Docker.
+- **Use pnpm, never npm or yarn.** Do not create `package-lock.json` or `yarn.lock`. The only lockfile is `pnpm-lock.yaml`.
+- **Stay on Node 26.** `engineStrict: true` in `pnpm-workspace.yaml` makes installs fail on any other version. Keep `engines`, `.nvmrc`, the Docker base image and `@types/node` (`^26`) in step.
+- pnpm 12 reads its settings from `pnpm-workspace.yaml`, not `.npmrc`. Put new pnpm settings there.
+- **Use framework mode patterns only.** Before you change routing, loaders, actions, forms or rendering, read `.agents/skills/react-router/SKILL.md` and `references/framework-mode.md`. They came with the template.
+- Declare routes in `app/routes.ts` (config-based, not file-based). Put route modules in `app/routes/`.
+- Route modules take their types from the generated `./+types/<route>`, for example `import type { Route } from "./+types/home"`. `pnpm typecheck` runs `react-router typegen` first.
+- Import from `app/` with the `~/` alias, for example `~/welcome/welcome`.
+- Code that must stay on the server, such as Azure credentials or SDK clients, goes in `*.server.ts` files or a `.server/` folder, so it never reaches the client bundle. All Azure calls go through `app/lib/keyvault.server.ts`, called from loaders and actions.
+- **Secret values reach the browser only on the edit page** (`readSecretDetail`). Listing uses `listPropertiesOfSecrets()`, which returns no values. The edit page's loader returns at once: it checks the names (`checkSecretTarget`, 400 right away), then streams `readSecretDetail(...)`, which never rejects and resolves to `{ ok: true, secret } | { ok: false, status, message }`. The page renders a skeleton inside `<Suspense>`/`<Await>`. Because errors arrive after the page, a missing secret shows its message with HTTP 200. The edit page reads fresh on every visit, never caches or logs the value, sends `Cache-Control: no-store` (route `headers` export, which also covers `.data` requests), and keeps the value hidden until the user clicks "Show value". Keep all of that when changing it, and never put values in snapshots.
+- Check vault names with `isValidVaultName` and secret names with `isValidSecretName` (`app/lib/vault-name.ts`) before calling Azure. This also keeps requests on `*.vault.azure.net`.
+- Azure errors go through `describeError(error, target)`, where the target is a vault name (listing) or `{ vault, secret }` (one secret). They become `data(message, { status })` responses (401 sign-in, 403 permission, 404 vault or secret not found, 400 bad name, 502 other) and render in the route's `ErrorBoundary`.
+- Page width: all pages use `max-w-5xl` (the user's wish: no full width). The home page uses `max-w-xl`.
+- List table (shadcn `Table`): one line per row (`whitespace-nowrap`, the shadcn default). Columns: Name (`w-full`, with badges for *disabled*, *certificate* and the content type, only when relevant), Updated and Expires (both `min-w-40`, so they are equally wide and a lone "—" is not cramped), and actions (pinned with `sticky right-0 bg-background`). **No tags in the list** (the user's choice: the action buttons must always be visible). Tags are shown and edited on the edit page. Status and Content type are badges, not columns. Checked at 1280 and 900 px with both vaults: no horizontal scroll, icons inside the page.
+- Everything clickable shows a pointer cursor. Tailwind 4 dropped the pointer default for buttons, so a global base rule in `app/app.css` restores it. shadcn's disabled buttons use `pointer-events: none`, so they show no cursor change. New interactive elements that are not a button, link, `summary`, `select`, checkbox, radio or a checkbox/radio label need `cursor-pointer` themselves.
+- Secret values are often whole config files: in a typical vault, 20-92 lines, about a third JSON, lines up to 271 characters. Edit them with `SecretValueEditor` (`app/components/secret-value-editor.tsx`), a **CodeMirror 6** editor (no React wrapper library). The editor setup lives in `app/components/code-editor.client.ts`, which is browser-only and dynamically imported when the editor mounts, so CodeMirror (~120 KB gzip) only loads after "Show value". It grows to fit, keeps line numbers fixed while long lines scroll sideways, has a "Wrap long lines" toggle, highlights JSON or key=value (`detectLanguage`, highlighting only), marks trailing whitespace red, and has search (Ctrl/Cmd+F), folding and undo. It follows `prefers-color-scheme` (One Dark in dark mode). A hidden input mirrors the value for the future save. Long lines must scroll **inside** the editor (`.cm-scroller` `overflow-x: auto`), never widen the page. Every ancestor needs `min-w-0`, and that includes the form's `<fieldset>`, which browsers size to its widest content by default. React never renders children into CodeMirror's host `div`. Never reformat a value automatically: whitespace is part of the secret.
+- To check a component that shows secret values visually, render it with made-up data on a temporary route and remove that route afterwards. Never screenshot real values.
+- **Use shadcn/ui for all UI building blocks** (the user's choice): `Button` (also as `asChild` around a `Link`), `Input`, `Label`, `Checkbox`, `Badge`, `Table`, `Skeleton`, `Tooltip`, `AlertDialog` for every confirmation (never `window.confirm`), and `toast` from `sonner` for results (save, delete, refresh). Add components with `pnpm dlx shadcn@latest add <name>`; they land in `app/components/ui/`. Colours use the theme tokens (`text-muted-foreground`, `bg-muted`, `border-input`, `text-destructive`…), not raw `gray-*`/`blue-*`.
+- **Dark mode follows the operating system** (`prefers-color-scheme`). shadcn's init adds `@custom-variant dark (&:is(.dark *))` and a `.dark {}` block. Both were changed: the variant line is removed, and the dark tokens sit in `@media (prefers-color-scheme: dark) { :root { … } }`. Re-check this after any `shadcn init`/theme update. `sonner.tsx` uses `theme="system"` (no `next-themes`).
+- Icons come from `lucide-react`. Icon-only buttons get an `aria-label` and a `Tooltip`.
+- Fonts: Geist via `@fontsource-variable/geist` (bundled). No Google Fonts requests.
+- Send dates to the browser as ISO strings and format them in UTC with a fixed format. Work out anything that depends on "now" (such as `expired`) in the loader, so server and client render the same markup.
+- **Key Vault listing is slow because of soft-deleted secrets.** The list API pages through deleted secrets as well and returns pages that are empty or nearly empty. There is no filter, the page size is at most 25, and pages must be fetched one after another (each `nextLink` comes from the previous response). A test vault with 181 live + 907 deleted secrets gave 44 pages, ~15-20 s. The management API (`management.azure.com …/vaults/{v}/secrets`) is no faster (3 items on its first page). Do not try to make the listing itself faster. Design around it: stream, cache, show progress.
+- Secret listings are `SecretListing` objects in `keyvault.server.ts`. One background run per vault runs to completion even if the request goes away and is shared by concurrent requests. On success it replaces the vault's **snapshot**. On failure the old snapshot stays.
+- Snapshots (`{ completedAt, items }`) never expire. They live in memory and in `.cache/keyvault/<vault>.json` (override with `KEYVAULT_CACHE_DIR`), written atomically (tmp + rename) with mode 0600, folder 0700. They hold metadata only, never values, and `.cache/` is in `.gitignore` and `.dockerignore`. Bump `SNAPSHOT_VERSION` when the shape of `SecretSummary` changes. Old files are then ignored and fetched again.
+- The loader has two modes. `cached`: returns the snapshot at once, and if a refresh is running, a progress stream (counts only). When that finishes without error, the browser calls `revalidator.revalidate()` to load the new snapshot. `first-load`: no snapshot yet, so it awaits the first non-empty page and streams the rest as a chain of promises (`{ items, count, next }`). Streamed promises never reject: errors travel as an `error` field.
+- The `action` (Refresh) only starts a background listing (`refreshVault`) and returns at once.
+- `expired` is not stored. The loader works it out at request time, because a snapshot can be days old.
+- `app/entry.server.tsx` (from `react-router reveal entry.server`) raises `streamTimeout` from 5 s to 120 s for those streams. A vault that takes longer than that shows the partial list plus an error.
+- Bots, including `curl` with its default user agent, get the fully loaded page (`onAllReady` in `entry.server.tsx`). To test streaming with `curl`, send a browser `User-Agent`.
+- **Request guard** (`app/lib/request-guard.server.ts`, run by the root `middleware` in `root.tsx`). The app acts with the user's own Azure login and has no sign-in, so it must only answer the user's own browser. Every request's `Host` must be `localhost`, `127.0.0.1` or `[::1]` (plus `ALLOWED_HOSTS`, comma-separated), against DNS rebinding. Non-GET/HEAD requests are refused when `Sec-Fetch-Site` is not `same-origin`/`none` or the `Origin` host differs from `Host` (CSRF). Refusals are 403. React Router's own cross-origin action check can answer 400 first; either way the action does not run. Keep both checks when adding routes or actions.
+- Recent vaults live in `.cache/keyvault/_recent.json` (`app/lib/recent-vaults.server.ts`), same folder and file mode as the snapshots, at most 10, names validated on read. A vault is recorded by the list loader only after it loaded without error (`void recordRecentVault(...)`), so typos never show up. Writes are serialised through a promise queue and atomic. The file name starts with `_`, which can never be a vault name, so it cannot clash with a snapshot.
+- **Docker**: the container reaches Azure only through the Azure CLI (`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`), with the host's `~/.azure` mounted at `/azure` (`AZURE_CONFIG_DIR`) read-write, so token refreshes are written back. That needs a plaintext MSAL cache (`~/.azure/msal_token_cache.json`), which is what `az` uses on macOS and Linux. Snapshots and recent vaults go to the `/data` volume (`KEYVAULT_CACHE_DIR=/data/keyvault`). Always publish the port on `127.0.0.1` only. The production dependencies have no native addons, which is why the build stage can run on the build platform and its `node_modules` be copied into another architecture. Re-check that when adding dependencies.
+- `scripts/kv` takes its image from `KV_IMAGE` (default `CHANGE-ME/azure-keyvault-explorer:latest`, refused) and its port from `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task kv:alias` prints the alias line with the right image and path.
+- The image version is `version` in `package.json`. `task docker:publish` pushes `IMAGE:VERSION` and `IMAGE:latest`, and refuses a version that is already published: bump `version` first.
+- To test locally you need `az login`. `az keyvault list` shows the vaults your login can see.
+- Before you call a change done, run `pnpm typecheck` and `pnpm build`.
+
+## Commands
+
+```sh
+pnpm install      # install (fails if not on Node 26)
+pnpm dev          # dev server
+pnpm typecheck    # react-router typegen + tsc
+pnpm build        # production build to build/
+pnpm start        # serve build/ with react-router-serve (PORT=... to change port)
+
+task              # list all tasks (wrappers around the above, plus:)
+task check        # typecheck + build
+task cache:clear  # delete saved secret lists and recent vaults (asks first)
+task docker:build # image for this machine: azure-keyvault-explorer:local
+task docker:run   # build, then start it the way kv does
+task docker:stop
+task docker:login
+task docker:publish  # multi-arch build + push of IMAGE:VERSION and :latest (asks first)
+task kv:alias     # print the alias line for ~/.zshrc
+```
+
+## Layout
+
+```
+app/
+  root.tsx          # HTML shell, layout, error boundary, request-guard middleware
+  entry.server.tsx  # SSR entry (revealed), streamTimeout 120 s
+  routes.ts         # route config
+  routes/
+    home.tsx            # /  vault name form (GET ?vault=), redirects to the secrets page; recent vaults, action: remove-recent
+    vault-secrets.tsx   # /vaults/:vaultName/secrets  cached/first-load modes, streamed table, filter, action: refresh | delete, delete dialog
+    secret-edit.tsx     # /vaults/:vaultName/secrets/:secretName  streamed edit form, save action + validation, leave dialog, no-store
+  components/
+    ui/                 # shadcn/ui components (generated; adapt sparingly)
+    secret-value-editor.tsx  # value editor component (CodeMirror host, wrap toggle, stats)
+    code-editor.client.ts    # CodeMirror setup, browser-only, lazy-loaded
+  lib/
+    keyvault.server.ts  # credential, SecretClient per vault, SecretListing, snapshots, checkSecretTarget, readSecretDetail, saveSecret, deleteSecret, Azure error mapping
+    recent-vaults.server.ts  # recent vaults list (_recent.json): record, remove, list with snapshot info
+    request-guard.server.ts  # Host allowlist + Origin/Sec-Fetch-Site checks
+    utils.ts            # cn() (shadcn)
+    vault-name.ts       # isValidVaultName(), isValidSecretName() (shared server/client)
+  app.css           # Tailwind entry
+.cache/keyvault/    # saved secret lists per vault + _recent.json (gitignored)
+.agents/skills/react-router/   # React Router reference docs for agents
+scripts/kv          # start/open/stop/update/logs/status of the Docker container
+Taskfile.yml        # dev, Docker and publish tasks
+react-router.config.ts
+vite.config.ts
+pnpm-workspace.yaml # pnpm settings (engineStrict)
+Dockerfile          # Azure CLI runtime image, see Stack and Rules
+.dockerignore
+README.md           # user-facing: running with kv, security, development, publishing
+```
+
+## Decisions
+
+- **2026-12-03:** The app is published as a Docker image on Docker Hub and started with a personal `kv` alias that runs the container and opens the browser (the user's wish). The Docker Hub repository is not chosen yet (see Open questions).
+- **2026-12-03:** Inside the container, Azure access goes through the Azure CLI installed in the image, using the host's mounted `~/.azure` (the user's choice, over passing tokens or a service principal). The price is a ~1.3 GB image.
+- **2026-12-03:** The app only serves `localhost` and refuses cross-site writes (request guard), because it acts with the user's own Azure identity.
+- **2026-12-03:** Recent vaults on the start page, removable by hand (the user's wish). Stored server-side next to the snapshots, not in the browser, so they survive in the Docker volume.
+- **2026-12-03:** React Router in framework mode, from the official `create-react-router` template.
+- **2026-12-03:** SSR stays on (template default).
+- **2026-12-03:** pnpm (12.23.0) instead of npm. Node restricted to 26, enforced with `engineStrict`.
+- **2026-12-03:** Azure access runs on the server with `DefaultAzureCredential`: `az login` locally, managed identity or service principal env vars when deployed. The app has no sign-in of its own yet, so every user acts with the server's identity. This was a default, not an explicit choice by the user, and can be revisited (see Open questions).
+- **2026-12-03:** The user names the vault (form, then URL `/vaults/:vaultName/secrets`). Listing vaults through Azure Resource Manager is not built.
+- **2026-12-03:** Saving works the way the Azure portal does. A changed value creates a new version (`setSecret`) with all properties. Changed properties update the current version in place (`updateSecretProperties`). A cleared date also creates a new version with the same value, because the SDK cannot remove a date (undefined is not sent). Dates the user left at the same minute keep their exact stored value. Saving is refused with 409 if the version changed since the page was opened (the form posts `version`). The form only posts `value` when it changed. "Nothing changed" makes no write.
+- **2026-12-03:** Delete soft-deletes only (`beginDeleteSecret`, without waiting for the poller). 404 counts as already deleted. The secret is removed from the snapshot. Never purge.
+- **2026-12-03:** shadcn/ui for all UI (buttons, dialogs, confirmations, toasts, inputs, table), on the user's request.
+- **2026-12-03:** Editing happens on its own page per secret, opened from a wrench icon in the list. Saving is a later step (the user's choice). The form already posts the fields `value`, `contentType`, `enabled`, `notBefore`, `expiresOn`, `tagKey[]` and `tagValue[]` for the future `action`.
+- **2026-12-03:** Secret lists are kept until someone refreshes them by hand (the user's choice: re-listing takes ~20 s, so it should not happen on its own). They are saved to disk so they survive a restart. This replaced the 5-minute cache.
+- **2026-12-03:** Slow vaults are handled by streaming plus a server-side cache with a Refresh button. Making the listing itself faster is not possible from the app (see Rules).
+- **2026-12-03:** The secret list shows metadata only (name, enabled, content type, certificate-backed, updated, expires/expired, tags). Values are not fetched.
+
+## Log
+
+Newest at the top. One entry per piece of work: what changed and why.
+
+- **2026-12-03:** Prepared for a public GitHub repository. Removed internal names from this file: vault names, the other application and its identity, and its access-policy details. Converted the local git repository from SHA-1 to SHA-256 to match the GitHub repository (`git fast-export` into `git init --object-format=sha256`), and rebuilt the single commit so the removed details are not in its history.
+- **2026-12-03:** Added recent vaults, the request guard, Docker, `kv` and the Taskfile, and set `version` to 1.0.0.
+  - **Recent vaults:** tested by opening vaults (they move to the top), with a typo (not recorded), and with remove (the row disappears at once; the file is updated).
+  - **Request guard:** with `curl`, a foreign `Host` gives 403, a POST with `Sec-Fetch-Site: cross-site` gives 403, and a foreign `Origin` gives 400 (React Router's own check); in none of these cases did the action run. Normal use in the browser is unchanged.
+  - **Dockerfile:** rewritten on the Azure CLI image. Node there needed `libatomic`. Fixed `.dockerignore`, which did not exclude `.cache`: a missing newline had produced the line `README.md.cache`.
+  - **Container:** tested with the mounted `~/.azure` against the small test vault, with the list loading via the Azure CLI credential.
+  - **`scripts/kv`:** tested start, reuse of a running container, status and stop, with `open` stubbed.
+  - **Docs:** rewrote `README.md` (it was still the template).
+  - **Not yet done:** publishing, because the Docker Hub repository is not known yet.
+- **2026-12-03:** Fixed the editor widening the page on long lines (fieldset min-content width). Added `min-w-0` on the form, the fieldset and the editor wrappers, and `max-width: 100%` and `overflow-x: auto` in the CodeMirror theme. Measured on a test page in the real structure with a 1,000-character line: editor 974 px wide with 8,620 px of content scrolling inside, page width unchanged (1,100 px).
+- **2026-12-03:** Replaced the textarea with CodeMirror 6 (lazy-loaded) and made the edit page open at once. The loader streams the secret, with a skeleton until it arrives. Measured on the small test vault: first byte 8 ms (was ~1.8 s), secret streamed by ~0.8 s cold, `.data` ~0.15 s warm. The invalid name 400 and `no-store` are unchanged. Checked by screenshot with dummy data in light and dark mode. One dark screenshot showed squashed line numbers, but three re-runs with a longer settle time were all aligned, so it was screenshot timing in headless Chrome.
+- **2026-12-03:** Value editor made readable. The old textarea was capped at 20 rows and wrapped long lines, so a 92-line config scrolled inside a small box. Added `SecretValueEditor` and widened the edit page from `max-w-3xl` to `max-w-5xl`. Checked by screenshot with dummy data (40 lines plus a 263-character line).
+- **2026-12-03:** Gave the Updated and Expires columns `min-w-40`, because Expires (mostly "—") sat cramped against its neighbours.
+- **2026-12-03:** Removed the Tags column from the list so the edit and delete buttons are always visible. Tags remain on the edit page.
+- **2026-12-03:** Added save (`saveSecret`, edit route `action` with per-field validation: empty value, 25 KB value limit, content type ≤ 255, valid dates, expiry after activation, tags ≤ 15, named, unique, name ≤ 512 and value ≤ 256 characters). Added delete (`deleteSecret`, list route `action` with `intent=delete`, a `useFetcher` and an `AlertDialog`). Added shadcn/ui (`init -t react-router -b radix -p nova`, plus alert-dialog, sonner, input, label, checkbox, badge, skeleton, table, tooltip), rebuilt home, list and edit with it, and added the toaster and tooltip provider in `root.tsx`. Fixed init's side effects: `.dark` class to the system media query, `next-themes` removed, duplicate pointer rule removed, Inter from Google Fonts replaced by bundled Geist. Removed `app/components/icons.tsx` (lucide). The list page width went back to `max-w-5xl`, with badges replacing the Status and Content type columns and pinned actions. The unsaved-changes prompt is now an `AlertDialog` (beforeunload stays native). Tested with Playwright (playwright-core in the scratchpad, driving the system Chrome) against the small test vault without writes: 20 edit and 20 delete buttons, the delete dialog opens and Cancel sends no delete request, the edit page shows 71 ms after clicking, a server-side validation error shows inline plus a toast, the leave dialog's Stay keeps the page, and validation, 409 and nothing-changed were checked with `curl`. The secret's version was unchanged afterwards.
+- **2026-12-03:** Pointer cursor on all interactive elements (global rule in `app/app.css`), after Show/Hide value had none.
+- **2026-12-03:** List layout: headers, names and other short cells stay on one line, the page is wider (`max-w-6xl` to `max-w-screen-2xl`), and only tags wrap. Checked by screenshot at 1440 and 1100 px.
+- **2026-12-03:** Added the edit page (form only, no save) and the wrench icon per row. Tested on the small test vault: 20 edit links. The edit page returns 200 with `Cache-Control: no-store` on both the document and `.data`, has no value in the visible HTML until "Show value", and the Save button is disabled. A missing secret gives 404 and an invalid name 400. The cache file still holds no values.
+- **2026-12-03:** Lists are now saved on disk with no expiry, and are replaced only by Refresh, which keeps the old list visible with progress. Tested on the large test vault: first visit first rows ~1.1 s; after a server restart 12 ms from disk; Refresh action 6 ms, page shows "Refreshing…" over the 181 saved rows, and after ~20 s the browser reloads the new list. The file is 0600 and holds no values.
+- **2026-12-03:** Traced the soft-deleted secrets in the large test vault to another application that deletes secrets when it tears down environments but cannot purge them. That is fixed outside this project; this app never purges.
+- **2026-12-03:** Made the secret list feel fast. Measured 44 pages for 181 secrets and traced them to 907 soft-deleted secrets (90-day retention, no purge protection, deleted in batches of ~30, all unique names, so probably automation). Added `SecretListing` (background run, shared, 5-min cache), streamed batches, a Refresh action, a loading count, "fetched at", the pending state on the home form, and `entry.server.tsx` with `streamTimeout` 120 s. Measured on the large test vault: first rows ~2 s cold (was ~16 s), cached 7 ms, after Refresh 0.35 s. Checked in headless Chrome that all 181 rows arrive.
+- **2026-12-03:** Added secret listing. New `@azure/identity` and `@azure/keyvault-secrets`, `app/lib/keyvault.server.ts`, `app/lib/vault-name.ts`, the `home` form, and the `vaults/:vaultName/secrets` route. Removed the template's `app/welcome/`. Tested against two real vaults: a small one (20 secrets, ~0.3 s) and a large one (181 secrets, ~15 s), plus the 404 and 400 cases. The ~15 s is Key Vault itself (`az keyvault secret list` takes as long; pages hold 25 items).
+- **2026-12-03:** Added this `AGENTS.md`, plus `CLAUDE.md`, which imports it so Claude Code loads it automatically.
+- **2026-12-03:** Switched from npm to pnpm. Removed `package-lock.json` and added `pnpm-lock.yaml`, the `packageManager` field, `engines.node`, `.nvmrc`, and `pnpm-workspace.yaml` with `engineStrict`. Moved `@types/node` to `^26`. Rewrote the Dockerfile for `node:26-alpine` with pnpm. Changed the README commands to pnpm.
+- **2026-12-03:** Scaffolded with `create-react-router` (framework mode, Tailwind, Dockerfile). No git repository yet.
+
+## Open questions
+
+- Docker Hub repository (`namespace/name`) for the image. Until it is set, `IMAGE` in `Taskfile.yml` and the default in `scripts/kv` are the placeholder `CHANGE-ME/azure-keyvault-explorer`, and publish and `kv` refuse to run. `docker login` to Docker Hub is also still needed on this machine. Public or private repository? A public image contains no secrets or credentials, only the app.
+- Saving and deleting have only been tested on paths that do not write (validation, the stale-version conflict, nothing changed, the delete dialog's Cancel). A real save and a real delete against a vault have not been run yet. Which secret may be used for that is the user's call.
+
+- Should users sign in with their own Entra ID account (on-behalf-of), instead of everyone using the server's `DefaultAzureCredential` identity? This matters as soon as the app is shared or deployed.
+- Which features come next: reading a secret value, listing vaults (Azure Resource Manager), keys, certificates, version history?
+- The cache is per server instance and is not shared between instances. Fine for one instance; with several, use a shared store.
+- Where does it run: for now locally in Docker via `kv` (decided). Hosting it for others (App Service or Container Apps) would first need its own sign-in (see above) and a different request guard.
+- Should SSR stay on, or should this be a client-only SPA?
+
+## Keeping this file up to date
+
+After every piece of work in this project, update this file in the same change:
+
+1. Add a line at the top of **Log** with the date, what changed and why.
+2. Add any choice that constrains later work to **Decisions**.
+3. Update **Scope**, **Stack**, **Rules**, **Layout** and **Commands** when they change.
+4. Move answered **Open questions** into **Decisions**.
