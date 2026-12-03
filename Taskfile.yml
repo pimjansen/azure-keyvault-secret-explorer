@@ -81,12 +81,12 @@ tasks:
     desc: Build and run the local image the way `kv` does (port 4280, opens the browser)
     deps: ["docker:build"]
     cmds:
-      - KV_IMAGE={{.LOCAL_IMAGE}} ./scripts/kv
+      - bash -c 'source scripts/kv.sh && KV_IMAGE={{.LOCAL_IMAGE}} kv'
 
   docker:stop:
     desc: Stop the container started by docker:run or kv
     cmds:
-      - ./scripts/kv stop
+      - bash -c 'source scripts/kv.sh && kv stop'
 
   docker:login:
     desc: Log in to ghcr.io with your GitHub CLI login (only needed for docker:publish)
@@ -129,8 +129,8 @@ tasks:
     cmds:
       - ./scripts/release {{.CLI_ARGS}}
 
-  kv:alias:
-    desc: Print the line to add to ~/.zshrc for the `kv` command
+  kv:shell:
+    desc: Print the kv shell function to add to ~/.zshrc or ~/.bashrc (same as in the README)
     silent: true
     cmds:
-      - echo "alias kv=\"KV_IMAGE={{.IMAGE}}:latest {{.ROOT_DIR}}/scripts/kv\""
+      - cat scripts/kv.sh

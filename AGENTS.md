@@ -12,7 +12,7 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - Editing and **saving** a secret: the wrench icon on each row opens `/vaults/:vaultName/secrets/:secretName`. It has the value (hidden until "Show value"), content type, enabled, activation and expiration dates (UTC), and tags. Certificate-backed secrets are read-only, and disabled secrets show no value (Key Vault refuses to return it).
 - **Deleting** a secret: the trash icon on each row asks for confirmation in a dialog, then soft-deletes. Never purges.
 - **Recent vaults** on the start page, under the input: the last 10 opened vaults (newest first), each with its saved secret count and fetch time, and an X to remove it from the list (only from the list: the saved secret list stays).
-- **Docker image + `kv` command**: the image includes the Azure CLI and uses the host's `az login` (mounted `~/.azure`). `scripts/kv` starts it on `127.0.0.1:4280` and opens the browser. `Taskfile.yml` holds the dev, Docker and publish tasks.
+- **Docker image + `kv` command**: the image includes the Azure CLI and uses the host's `az login` (mounted `~/.azure`). The `kv` shell function (`scripts/kv.sh`, also printed in the README) starts it on `127.0.0.1:4280` and opens the browser; users need only Docker, `az login` and the public image, no clone. `Taskfile.yml` holds the dev, Docker and publish tasks.
 
 **Not built yet:** creating secrets, version history, recovering deleted secrets, keys, certificates, listing vaults. Record new scope under "Decisions" as it is agreed.
 
@@ -69,7 +69,7 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - **Request guard** (`app/lib/request-guard.server.ts`, run by the root `middleware` in `root.tsx`). The app acts with the user's own Azure login and has no sign-in, so it must only answer the user's own browser. Every request's `Host` must be `localhost`, `127.0.0.1` or `[::1]` (plus `ALLOWED_HOSTS`, comma-separated), against DNS rebinding. Non-GET/HEAD requests are refused when `Sec-Fetch-Site` is not `same-origin`/`none` or the `Origin` host differs from `Host` (CSRF). Refusals are 403. React Router's own cross-origin action check can answer 400 first; either way the action does not run. Keep both checks when adding routes or actions.
 - Recent vaults live in `.cache/keyvault/_recent.json` (`app/lib/recent-vaults.server.ts`), same folder and file mode as the snapshots, at most 10, names validated on read. A vault is recorded by the list loader only after it loaded without error (`void recordRecentVault(...)`), so typos never show up. Writes are serialised through a promise queue and atomic. The file name starts with `_`, which can never be a vault name, so it cannot clash with a snapshot.
 - **Docker**: the container reaches Azure only through the Azure CLI (`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`), with the host's `~/.azure` mounted at `/azure` (`AZURE_CONFIG_DIR`) read-write, so token refreshes are written back. That needs a plaintext MSAL cache (`~/.azure/msal_token_cache.json`), which is what `az` uses on macOS and Linux. Snapshots and recent vaults go to the `/data` volume (`KEYVAULT_CACHE_DIR=/data/keyvault`). Always publish the port on `127.0.0.1` only. The production dependencies have no native addons, which is why the build stage can run on the build platform and its `node_modules` be copied into another architecture. Re-check that when adding dependencies.
-- `scripts/kv` takes its image from `KV_IMAGE` (default `ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest`) and its port from `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task kv:alias` prints the alias line with the right image and path.
+- **`kv` is a shell function, not a script** (the user's wish: only the image, nothing else). `scripts/kv.sh` holds it; the README shows the same text for pasting into `~/.zshrc`/`~/.bashrc`, and `scripts/kv.test.ts` fails when they differ, when the default image differs from `IMAGE` in `Taskfile.yml`, or when the port is not bound to 127.0.0.1. Change `scripts/kv.sh` and copy it into the README. It must work in bash and zsh (no arrays, no `[[ ]]`-only features). Settings: `KV_IMAGE` (default `ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest`), `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task docker:run`/`docker:stop` source it with the local image; `task kv:shell` prints it.
 - **Versions are git tags** (`vX.Y.Z`, semantic versioning); `package.json` has no `version` (the user's choice: `task release` asks for the bump). `scripts/release` (via `task release`, or `task release -- patch|minor|major|X.Y.Z`) only runs on a clean `main` equal to `origin/main`, shows the commits since the latest stable tag, offers the next patch/minor/major, refuses invalid, existing or older versions and an already released commit, asks for confirmation, then pushes only the tag (no commit, so it works with a protected `main`). `release.yml` refuses a tag that is not a version or not on `main` (checkout with full history), runs the same checks as CI, then builds each platform **natively** (no QEMU: `ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64, free for public repositories), starts each image on its own platform, pushes them by digest (with provenance and SBOM), and a last job combines both into one multi-platform image tagged `:<version>`, `:<major>.<minor>`, `:<major>` and `:latest` (not for pre-release tags). It warns if the package is not publicly pullable. `task docker:publish` is the manual fallback from this machine (needs `task docker:login`, which logs in to ghcr.io with `gh auth token`).
 - **CI must stay green on pull requests** (`ci.yml`): `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and a native Docker build on amd64 and on arm64 that starts the container and loads `/` (needs no Azure login). The Docker build caches use one scope per architecture (`scope=amd64|arm64`), shared by CI and release, so a release after green CI builds from cache. Run `task check` (the same four steps) before calling a change done.
 - **Lint**: fix findings instead of disabling rules. The React Hooks rules mean: no `ref.current` reads or writes during render (update refs in an effect), no `setState` directly in an effect body (derive the state, or set it in an event handler or async callback), and callbacks an effect must not re-run for go through `useEffectEvent` (see `useLiveSecrets` in `vault-secrets.tsx`).
@@ -99,7 +99,7 @@ task release      # asks patch/minor/major, tags main as vX.Y.Z and pushes the t
 task release -- minor   # same, without the question (patch | minor | major | 1.2.3 | 1.2.3-rc.1)
 task docker:login # ghcr.io via the GitHub CLI, only for the manual fallback
 task docker:publish  # manual fallback: multi-arch build here + push of this commit's release tag and :latest (asks first)
-task kv:alias     # print the alias line for ~/.zshrc
+task kv:shell     # print the kv function for ~/.zshrc / ~/.bashrc
 ```
 
 ## Layout
@@ -129,7 +129,8 @@ app/
   app.css           # Tailwind entry
 .cache/keyvault/    # saved secret lists per vault + _recent.json (gitignored)
 .agents/skills/react-router/   # React Router reference docs for agents
-scripts/kv          # start/open/stop/update/logs/status of the Docker container
+scripts/kv.sh       # the kv shell function (start/open, stop, update, logs, status), copied into the README
+scripts/kv.test.ts  # keeps the README copy, the image name and the 127.0.0.1 binding in step
 scripts/release     # semver release: pick the bump, tag main, push the tag (task release)
 Taskfile.yml        # dev, lint, test, Docker, release and publish tasks
 eslint.config.js    # ESLint flat config
@@ -169,6 +170,15 @@ README.md           # user-facing: running with kv, security, development, publi
 
 Newest at the top. One entry per piece of work: what changed and why.
 
+- **2026-12-03:** `kv` is now a shell function you paste from the README.
+  - **Why:** the user's point. The documented alias ran `scripts/kv` from a clone of the repository, but users should need only the image.
+  - **Changes:** `scripts/kv` became `scripts/kv.sh`, the same commands in function form. `task kv:alias` became `task kv:shell`. A new test keeps the README copy identical to the file; it fails when one line in the README differs.
+  - **Tested** with the public image in plain bash and zsh, `open` stubbed:
+    - The first start, including the pull, took 14 s; a second `kv` reuses the running container.
+    - The start page answers 200, and a foreign Host gets 403.
+    - Unknown commands show the usage; `stop` and `status` work.
+    - With the mounted `az login`, the container listed the small test vault's 20 secrets in 0.8 s.
+    - The test volume was removed afterwards.
 - **2026-12-03:** Docker images are now built natively per platform, in CI and in the release (the user's suggestion), instead of arm64 under QEMU on an amd64 runner.
   - **Measured on the `v0.1.0` release (QEMU):** the image build took 7 min 39 s. 5 min 42 s of that was `tdnf install libatomic` emulated on arm64.
   - **Measured natively, in CI on this branch (uncached):** amd64 1 min 32 s and arm64 1 min 55 s, in parallel. Both images started and served `/` after 2 s, on `x86_64` and `aarch64`. The arm64 image had never been started before.
