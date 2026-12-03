@@ -11,3 +11,4 @@ build
 *.md
 Taskfile.yml
 scripts
+.github

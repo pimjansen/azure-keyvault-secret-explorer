@@ -1,5 +1,5 @@
 import { ArrowLeft, Loader2, RefreshCw, Trash2, Wrench } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import {
   Form,
   Link,
@@ -147,21 +147,48 @@ export async function action({ params, request }: Route.ActionArgs) {
   return { intent: "refresh" as const, ok: true, message: "" };
 }
 
-/** The loader's secrets, kept up to date with the streamed listing. */
-function useLiveSecrets(loaderData: Route.ComponentProps["loaderData"]) {
-  const revalidator = useRevalidator();
-  const fromLoader = () => ({
+type LoaderData = Route.ComponentProps["loaderData"];
+
+type LiveState = {
+  items: LoaderData["items"];
+  running: boolean;
+  fetched: number;
+  completedAt: number | null;
+  error: string | null;
+};
+
+function fromLoader(loaderData: LoaderData): LiveState {
+  return {
     items: loaderData.items,
     running: loaderData.live !== null,
     fetched: loaderData.mode === "first-load" ? loaderData.items.length : 0,
     completedAt: loaderData.completedAt,
     error: loaderData.error,
+  };
+}
+
+/** The loader's secrets, kept up to date with the streamed listing. */
+function useLiveSecrets(loaderData: LoaderData): LiveState {
+  const revalidator = useRevalidator();
+  // Streamed updates, tagged with the loader result they belong to. A new
+  // loader result starts from its own data again (no state reset needed).
+  const [live, setLive] = useState<{ source: LoaderData; state: LiveState } | null>(null);
+  const state = live?.source === loaderData ? live.state : fromLoader(loaderData);
+
+  // Not a dependency of the effect below: the revalidator changes while it
+  // revalidates, and re-running the effect would restart the stream.
+  const onRefreshed = useEffectEvent((count: number) => {
+    revalidator.revalidate();
+    toast.success(`List refreshed: ${count} secrets.`);
   });
-  const [state, setState] = useState(fromLoader);
 
   useEffect(() => {
-    setState(fromLoader());
     let cancelled = false;
+    const update = (change: (s: LiveState) => LiveState) =>
+      setLive((prev) => ({
+        source: loaderData,
+        state: change(prev?.source === loaderData ? prev.state : fromLoader(loaderData)),
+      }));
     (async () => {
       let next = loaderData.live;
       while (next) {
@@ -169,11 +196,10 @@ function useLiveSecrets(loaderData: Route.ComponentProps["loaderData"]) {
         if (cancelled) return;
         if (loaderData.mode === "cached" && chunk.next === null && !chunk.error) {
           // Refresh complete: the loader now returns the new saved list.
-          revalidator.revalidate();
-          toast.success(`List refreshed: ${chunk.count} secrets.`);
+          onRefreshed(chunk.count);
           return;
         }
-        setState((s) => ({
+        update((s) => ({
           items: chunk.items.length ? [...s.items, ...chunk.items] : s.items,
           running: chunk.next !== null,
           fetched: chunk.count,
@@ -185,7 +211,7 @@ function useLiveSecrets(loaderData: Route.ComponentProps["loaderData"]) {
       }
     })().catch(() => {
       if (!cancelled) {
-        setState((s) => ({
+        update((s) => ({
           ...s,
           running: false,
           error: "The connection to the server was lost.",
@@ -227,7 +253,6 @@ export default function VaultSecrets({ loaderData }: Route.ComponentProps) {
     if (!result || result.intent !== "delete") return;
     if (result.ok) toast.success(result.message);
     else toast.error(result.message);
-    setToDelete(null);
   }, [deleter.data]);
 
   const sorted = useMemo(
@@ -426,13 +451,12 @@ export default function VaultSecrets({ loaderData }: Route.ComponentProps) {
             <Button
               variant="destructive"
               disabled={deleting}
-              onClick={() =>
-                toDelete &&
-                deleter.submit(
-                  { intent: "delete", name: toDelete },
-                  { method: "post" },
-                )
-              }
+              onClick={async () => {
+                if (!toDelete) return;
+                // Resolves once the action answered; the result shows as a toast.
+                await deleter.submit({ intent: "delete", name: toDelete }, { method: "post" });
+                setToDelete(null);
+              }}
             >
               {deleting ? (
                 <>

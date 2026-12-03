@@ -27,12 +27,14 @@ export function SecretValueEditor({ labelledBy, value, onChange }: Props) {
   const editor = useRef<Editor | null>(null);
   const [language, setLanguage] = useState<Language | null>(null);
   const [wrap, setWrap] = useState(false);
-  // The editor owns the document; read the latest callback through a ref.
-  const change = useRef(onChange);
-  change.current = onChange;
+  // The editor owns the document: it starts from the first value only.
   const initial = useRef(value);
+  // Latest callback and wrap setting, read when CodeMirror calls back or loads.
+  const change = useRef(onChange);
   const wrapRef = useRef(wrap);
-  wrapRef.current = wrap;
+  useEffect(() => {
+    change.current = onChange;
+  }, [onChange]);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,7 +55,10 @@ export function SecretValueEditor({ labelledBy, value, onChange }: Props) {
     };
   }, [labelledBy]);
 
-  useEffect(() => editor.current?.setWrap(wrap), [wrap]);
+  useEffect(() => {
+    wrapRef.current = wrap;
+    editor.current?.setWrap(wrap);
+  }, [wrap]);
 
   const lines = value.split("\n").length;
 
