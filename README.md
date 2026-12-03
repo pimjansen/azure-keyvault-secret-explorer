@@ -67,16 +67,22 @@ Locally (without Docker) the app uses your `az login` directly.
 - **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main`: ESLint, typecheck, the Vitest unit tests and the build, and it builds the Docker image and checks that it starts.
 - **Releases** (`.github/workflows/release.yml`) publish the image to the GitHub Container Registry when a version tag is pushed: `:1.2.3`, `:1.2`, `:1` and `:latest`, for linux/amd64 and linux/arm64.
 
-To release:
+Versions follow [semantic versioning](https://semver.org), and **the git tag is the version** (`package.json` has none). To release what is on `main`:
 
 ```sh
-# 1. set "version" in package.json, commit and push
-# 2. tag that commit and push the tag:
-task release        # = git tag -a v<version> && git push origin v<version>
+git switch main && git pull
+task release              # shows the changes since the last release, then asks:
+                          #   1) patch  1.0.1   bug fixes only
+                          #   2) minor  1.1.0   new features, nothing breaks
+                          #   3) major  2.0.0   breaking changes
+                          #   (or type a version, e.g. 1.1.0-rc.1)
+task release -- minor     # the same without the question (patch, minor, major or 1.2.3)
 ```
 
-The workflow fails if the tag does not match the version in `package.json`. The first time, check that the package is public: GitHub may create it as private. The workflow warns when it is not, and you change it once under *Package settings → Change visibility*.
+It tags the current `main` commit and pushes only the tag; there is no version commit, so it also works when `main` only accepts pull requests. The workflow refuses tags that are not on `main` or not a version. Pre-releases (`1.1.0-rc.1`) do not move `:latest`.
 
-Manual fallback, building on your own machine: `task docker:login`, then `task docker:publish`.
+The first time, check that the package is public: GitHub may create it as private. The workflow warns when it is not, and you change it once under *Package settings → Change visibility*.
+
+Manual fallback, building on your own machine (for a commit that `task release` tagged): `task docker:login`, then `task docker:publish`.
 
 See `AGENTS.md` for the architecture, decisions and the change log.

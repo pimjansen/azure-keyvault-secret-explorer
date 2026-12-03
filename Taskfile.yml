@@ -6,8 +6,6 @@ vars:
   # when a version tag (v1.2.3) is pushed. Override with IMAGE=... on the command line.
   IMAGE: '{{.IMAGE | default "ghcr.io/pimjansen/azure-keyvault-secret-explorer"}}'
   LOCAL_IMAGE: azure-keyvault-explorer:local
-  VERSION:
-    sh: node -p "require('./package.json').version"
   PLATFORMS: linux/amd64,linux/arm64
   BUILDER: kv-explorer-builder
 
@@ -105,12 +103,18 @@ tasks:
       - docker buildx create --name {{.BUILDER}} --driver docker-container
 
   docker:publish:
-    desc: "Manual fallback for `task release`: build amd64 + arm64 on this machine and push {{.IMAGE}}:<version> and :latest"
+    desc: "Manual fallback for the release workflow: build amd64 + arm64 here and push the version tagged on this commit, and :latest"
     deps: ["docker:builder"]
+    vars:
+      # The release tag on the current commit (vX.Y.Z), without the "v".
+      VERSION:
+        sh: git describe --tags --exact-match --match 'v*' 2>/dev/null | sed 's/^v//' || true
     prompt: Publish {{.IMAGE}}:{{.VERSION}} and {{.IMAGE}}:latest from this machine?
     preconditions:
+      - sh: test -n "{{.VERSION}}"
+        msg: This commit has no release tag. Run `task release` first (it tags and lets GitHub Actions publish).
       - sh: '! docker manifest inspect {{.IMAGE}}:{{.VERSION}} >/dev/null 2>&1'
-        msg: "{{.IMAGE}}:{{.VERSION}} is already published. Raise the version in package.json first."
+        msg: "{{.IMAGE}}:{{.VERSION}} is already published."
     cmds:
       - task: check
       - >-
@@ -120,19 +124,10 @@ tasks:
         --push .
 
   release:
-    desc: Tag the current commit with the package.json version (vX.Y.Z) and push it; GitHub Actions publishes the image
-    prompt: Create and push tag v{{.VERSION}} (publishes {{.IMAGE}}:{{.VERSION}} and :latest)?
-    preconditions:
-      - sh: test -z "$(git status --porcelain)"
-        msg: Commit your changes first.
-      - sh: '! git rev-parse -q --verify refs/tags/v{{.VERSION}} >/dev/null'
-        msg: Tag v{{.VERSION}} exists already. Raise the version in package.json first.
-      - sh: git merge-base --is-ancestor HEAD @{upstream}
-        msg: Push the current commit first (git push).
+    desc: "Release main: asks patch/minor/major (or `task release -- minor` / `-- 1.2.3`), tags vX.Y.Z and pushes it; GitHub Actions publishes the image"
+    interactive: true
     cmds:
-      - git tag -a v{{.VERSION}} -m "v{{.VERSION}}"
-      - git push origin v{{.VERSION}}
-      - echo "Follow the build at $(gh repo view --json url --jq .url)/actions"
+      - ./scripts/release {{.CLI_ARGS}}
 
   kv:alias:
     desc: Print the line to add to ~/.zshrc for the `kv` command

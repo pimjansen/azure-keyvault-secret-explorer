@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# release: pick the next semantic version, tag the current main commit with it
+# and push the tag. GitHub Actions (.github/workflows/release.yml) then builds
+# and publishes the image. The git tag is the version: nothing is committed.
+#
+#   task release                 asks: patch, minor or major (or type a version)
+#   task release -- minor        no question about the version
+#   task release -- 1.4.0-rc.1   an exact version (pre-releases do not move :latest)
+set -euo pipefail
+
+die() { echo "release: $*" >&2; exit 1; }
+
+SEMVER='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
+
+[ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || die "switch to main first (git switch main && git pull)."
+[ -z "$(git status --porcelain)" ] || die "commit or stash your changes first."
+git fetch --quiet --tags origin main
+[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] ||
+  die "your main is not the same as origin/main. Run git pull (or merge your PR) first."
+
+released="$(git tag --points-at HEAD --list 'v*' | head -1)"
+[ -z "$released" ] || die "this commit is already released as $released."
+
+# Latest stable release, by version order (pre-releases are skipped).
+latest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+current="${latest#v}"
+current="${current:-0.0.0}"
+IFS=. read -r major minor patch <<<"$current"
+next_patch="$major.$minor.$((patch + 1))"
+next_minor="$major.$((minor + 1)).0"
+next_major="$((major + 1)).0.0"
+
+choice="${1:-}"
+if [ -z "$choice" ]; then
+  echo "Latest release: ${latest:-none yet}"
+  echo
+  echo "Changes since then:"
+  git log --oneline --no-merges "${latest:+$latest..}HEAD" | head -20 | sed 's/^/  /'
+  echo
+  echo "  1) patch  $next_patch   bug fixes only"
+  echo "  2) minor  $next_minor   new features, nothing breaks"
+  echo "  3) major  $next_major   breaking changes"
+  echo
+  read -rp "Version [1/2/3, or type one like 1.2.3]: " choice
+fi
+
+case "$choice" in
+  1 | patch) version="$next_patch" ;;
+  2 | minor) version="$next_minor" ;;
+  3 | major) version="$next_major" ;;
+  *) version="${choice#v}" ;;
+esac
+
+[[ "$version" =~ $SEMVER ]] || die "\"$version\" is not a version like 1.2.3 (or 1.2.3-rc.1)."
+git rev-parse -q --verify "refs/tags/v$version" >/dev/null && die "v$version exists already."
+newest="$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)"
+[ "$version" != "$current" ] && [ "$newest" = "$version" ] ||
+  die "v$version is not newer than the latest release (${latest:-none})."
+
+echo
+read -rp "Tag $(git rev-parse --short HEAD) as v$version and push it? This publishes the image. [y/N] " ok
+[[ "$ok" =~ ^[Yy]$ ]] || die "cancelled, nothing was tagged."
+
+git tag -a "v$version" -m "v$version"
+git push --quiet origin "v$version"
+if url="$(gh repo view --json url --jq .url 2>/dev/null)"; then
+  echo "Pushed v$version. Follow the build at $url/actions"
+else
+  echo "Pushed v$version. Follow the build under Actions on GitHub."
+fi

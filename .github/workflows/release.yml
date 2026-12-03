@@ -1,9 +1,10 @@
 # Publishes the Docker image to GitHub Container Registry when a version tag is pushed:
 #
-#   1. set "version" in package.json (e.g. 1.0.1) and commit
-#   2. git tag v1.0.1 && git push origin v1.0.1
+#   task release   (asks patch/minor/major, then tags main and pushes the tag)
 #
-# Result: ghcr.io/<owner>/<repo>:1.0.1, :1.0, :1 and :latest, for linux/amd64 and linux/arm64.
+# The git tag is the version; package.json has none. Result for v1.0.1:
+# ghcr.io/<owner>/<repo>:1.0.1, :1.0, :1 and :latest, for linux/amd64 and linux/arm64.
+# Pre-release tags (v1.1.0-rc.1) get only their own tag, not :latest.
 name: Release image
 
 on:
@@ -23,15 +24,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # v7 detects SHA-256 repositories (this one is).
+      # v7 detects SHA-256 repositories (this one is). Full history, to check below
+      # that the tag is on main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
-      - name: Tag must match package.json version
+      - name: Tag must be a version on main
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(jq -r .version package.json)"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version."
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a version tag like v1.2.3 or v1.2.3-rc.1."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main. Release only reviewed code: merge first, then tag main."
             exit 1
           fi
 

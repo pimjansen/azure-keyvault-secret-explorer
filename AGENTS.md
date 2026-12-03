@@ -70,7 +70,7 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - Recent vaults live in `.cache/keyvault/_recent.json` (`app/lib/recent-vaults.server.ts`), same folder and file mode as the snapshots, at most 10, names validated on read. A vault is recorded by the list loader only after it loaded without error (`void recordRecentVault(...)`), so typos never show up. Writes are serialised through a promise queue and atomic. The file name starts with `_`, which can never be a vault name, so it cannot clash with a snapshot.
 - **Docker**: the container reaches Azure only through the Azure CLI (`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`), with the host's `~/.azure` mounted at `/azure` (`AZURE_CONFIG_DIR`) read-write, so token refreshes are written back. That needs a plaintext MSAL cache (`~/.azure/msal_token_cache.json`), which is what `az` uses on macOS and Linux. Snapshots and recent vaults go to the `/data` volume (`KEYVAULT_CACHE_DIR=/data/keyvault`). Always publish the port on `127.0.0.1` only. The production dependencies have no native addons, which is why the build stage can run on the build platform and its `node_modules` be copied into another architecture. Re-check that when adding dependencies.
 - `scripts/kv` takes its image from `KV_IMAGE` (default `ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest`) and its port from `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task kv:alias` prints the alias line with the right image and path.
-- The image version is `version` in `package.json`. Releasing: bump it, commit, push, then `task release` (tags `v<version>` and pushes the tag). `release.yml` refuses a tag that differs from `package.json`, runs the same checks as CI, then pushes `:<version>`, `:<major>.<minor>`, `:<major>` and `:latest` (not for pre-release tags) for amd64 + arm64 with provenance and SBOM, and warns if the package is not publicly pullable. `task docker:publish` is the manual fallback from this machine (needs `task docker:login`, which logs in to ghcr.io with `gh auth token`).
+- **Versions are git tags** (`vX.Y.Z`, semantic versioning); `package.json` has no `version` (the user's choice: `task release` asks for the bump). `scripts/release` (via `task release`, or `task release -- patch|minor|major|X.Y.Z`) only runs on a clean `main` equal to `origin/main`, shows the commits since the latest stable tag, offers the next patch/minor/major, refuses invalid, existing or older versions and an already released commit, asks for confirmation, then pushes only the tag (no commit, so it works with a protected `main`). `release.yml` refuses a tag that is not a version or not on `main` (checkout with full history), runs the same checks as CI, then pushes `:<version>`, `:<major>.<minor>`, `:<major>` and `:latest` (not for pre-release tags) for amd64 + arm64 with provenance and SBOM, and warns if the package is not publicly pullable. `task docker:publish` is the manual fallback from this machine (needs `task docker:login`, which logs in to ghcr.io with `gh auth token`).
 - **CI must stay green on pull requests** (`ci.yml`): `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and an amd64 Docker build that starts the container and loads `/` (needs no Azure login). Run `task check` (the same four steps) before calling a change done.
 - **Lint**: fix findings instead of disabling rules. The React Hooks rules mean: no `ref.current` reads or writes during render (update refs in an effect), no `setState` directly in an effect body (derive the state, or set it in an event handler or async callback), and callbacks an effect must not re-run for go through `useEffectEvent` (see `useLiveSecrets` in `vault-secrets.tsx`).
 - **Tests** run without Azure: `@azure/identity` and `@azure/keyvault-secrets` are mocked with `vi.mock` (see `keyvault.server.test.ts`), and `KEYVAULT_CACHE_DIR` points to a fresh temporary folder (set in `vitest.config.ts`), so tests never touch `.cache/`. Use made-up names and values only. Keep logic testable by putting it in pure modules in `app/lib/` (as with `secret-form.server.ts` and `detect-language.ts`) instead of inside route modules or the CodeMirror module. New behaviour in `app/lib/` gets a test.
@@ -95,9 +95,10 @@ task cache:clear  # delete saved secret lists and recent vaults (asks first)
 task docker:build # image for this machine: azure-keyvault-explorer:local
 task docker:run   # build, then start it the way kv does
 task docker:stop
-task release      # tag v<package.json version> and push it: GitHub Actions publishes the image (asks first)
+task release      # asks patch/minor/major, tags main as vX.Y.Z and pushes the tag: GitHub Actions publishes the image
+task release -- minor   # same, without the question (patch | minor | major | 1.2.3 | 1.2.3-rc.1)
 task docker:login # ghcr.io via the GitHub CLI, only for the manual fallback
-task docker:publish  # manual fallback: multi-arch build here + push of IMAGE:VERSION and :latest (asks first)
+task docker:publish  # manual fallback: multi-arch build here + push of this commit's release tag and :latest (asks first)
 task kv:alias     # print the alias line for ~/.zshrc
 ```
 
@@ -129,6 +130,7 @@ app/
 .cache/keyvault/    # saved secret lists per vault + _recent.json (gitignored)
 .agents/skills/react-router/   # React Router reference docs for agents
 scripts/kv          # start/open/stop/update/logs/status of the Docker container
+scripts/release     # semver release: pick the bump, tag main, push the tag (task release)
 Taskfile.yml        # dev, lint, test, Docker, release and publish tasks
 eslint.config.js    # ESLint flat config
 vitest.config.ts    # Vitest config (temp cache dir, no React Router plugin)
@@ -167,6 +169,15 @@ README.md           # user-facing: running with kv, security, development, publi
 
 Newest at the top. One entry per piece of work: what changed and why.
 
+- **2026-12-03:** `task release` now asks for the version (the user's wish: semantic versioning).
+  - **Version source:** the git tag replaces `version` in `package.json` (removed; the app never read it).
+  - **`scripts/release`:** offers the next patch, minor or major from the latest stable tag, or takes one as an argument, and pushes only the tag. A version commit would need its own PR once `main` is protected.
+  - **`release.yml`:** now checks that the tag is a version and is on `main`, instead of comparing it with `package.json`.
+  - **`task docker:publish`:** publishes the release tag of the current commit.
+  - **Tested:** in a throwaway SHA-256 repo with a local remote:
+    - The menu worked, including after a release candidate.
+    - The argument form worked.
+    - It refused: a branch, an uncommitted change, an unpushed commit, an already released commit, an older or invalid version, and "n".
 - **2026-12-03:** Added ESLint and Vitest, so CI lints and tests (the user's wish).
   - **ESLint fixes:** ESLint found 9 problems, now fixed:
     - `secret-value-editor.tsx` wrote refs during render; they are now set in effects.
