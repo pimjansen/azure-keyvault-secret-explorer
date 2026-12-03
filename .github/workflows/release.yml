@@ -5,6 +5,10 @@
 # The git tag is the version; package.json has none. Result for v1.0.1:
 # ghcr.io/<owner>/<repo>:1.0.1, :1.0, :1 and :latest, for linux/amd64 and linux/arm64.
 # Pre-release tags (v1.1.0-rc.1) get only their own tag, not :latest.
+#
+# Each platform is built natively (no QEMU) on its own runner, started and
+# checked there, and pushed by digest. The last job combines both digests
+# into one multi-platform image under the version tags.
 name: Release image
 
 on:
@@ -13,16 +17,19 @@ on:
 
 permissions:
   contents: read
-  packages: write # push to ghcr.io with the built-in GITHUB_TOKEN
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
-  publish:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+  verify:
+    name: Check tag, lint, typecheck, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       # v7 detects SHA-256 repositories (this one is). Full history, to check below
       # that the tag is on main.
@@ -53,9 +60,111 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: verify
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm # native ARM runner (free for public repositories)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io with the built-in GITHUB_TOKEN
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
-          platforms: arm64
+          images: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.title=Azure Key Vault Explorer
+            org.opencontainers.image.description=Local web app to browse, edit and delete Azure Key Vault secrets with your own az login.
+
+      # Build into the local image store first and start it on this platform,
+      # so a broken image is never pushed.
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: release-candidate:${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.arch }},mode=max
+
+      - name: Start the container and load the start page
+        run: |
+          docker run -d --name kv -p 127.0.0.1:3000:3000 "release-candidate:${{ matrix.arch }}"
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://localhost:3000/; then
+              echo "Start page answered after ${i}s on $(docker exec kv uname -m)."
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs kv
+          echo "::error::The container did not answer on / within 30 s."
+          exit 1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same build (from the cache), pushed without a tag: the publish job tags it.
+      - id: push
+        name: Push by digest
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+
+      - name: Save the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish multi-platform image
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digest-*
+          merge-multiple: true
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -67,29 +176,33 @@ jobs:
 
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        env:
+          # Annotations on the multi-platform index: GHCR shows these on the package page.
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ env.IMAGE }}
           # :1.0.1, :1.0, :1, and :latest (not for pre-releases such as v1.1.0-rc.1)
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
-          labels: |
+          annotations: |
             org.opencontainers.image.title=Azure Key Vault Explorer
             org.opencontainers.image.description=Local web app to browse, edit and delete Azure Key Vault secrets with your own az login.
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          provenance: mode=max
-          sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Combine the platforms under the version tags
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          args=()
+          while IFS= read -r tag; do args+=(--tag "$tag"); done < <(jq -r '.tags[]' <<<"$DOCKER_METADATA_OUTPUT_JSON")
+          while IFS= read -r note; do args+=(--annotation "$note"); done < <(jq -r '.annotations[]' <<<"$DOCKER_METADATA_OUTPUT_JSON")
+          for digest in *; do args+=("$IMAGE@sha256:$digest"); done
+          docker buildx imagetools create "${args[@]}"
+
+      - name: Show the published image
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: docker buildx imagetools inspect "$IMAGE:$VERSION"
 
       # A new package on ghcr.io can start out private. Check that anyone can pull it.
       - name: Check the image is public
