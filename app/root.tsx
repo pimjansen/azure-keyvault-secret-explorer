@@ -68,6 +68,16 @@ function AppBar() {
   );
 }
 
+// App icons (public/, sources in design/icons/): the palette's green square with
+// a cream key and a red dot. favicon.svg is the bold tab variant; favicon.ico is
+// the fallback for browsers without SVG favicons.
+export const links: Route.LinksFunction = () => [
+  { rel: "icon", href: "/favicon.ico", sizes: "32x32" },
+  { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+  { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
+  { rel: "manifest", href: "/manifest.webmanifest" },
+];
+
 // Fonts are bundled (Geist via @fontsource-variable/geist in app.css); no
 // requests to Google Fonts.
 
@@ -77,6 +87,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        {/* The app bar's green, for the browser's own toolbar where it uses one. */}
+        <meta name="theme-color" content="#1d4a35" />
         <Meta />
         <Links />
       </head>

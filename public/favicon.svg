@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Tab icon: bold enough to stay readable at 16 px. The app icon is icon.svg. -->
+  <rect width="64" height="64" rx="12" fill="#1D4A35"/>
+  <g fill="none" stroke="#EEE5D4" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="22" cy="22" r="12.5"/>
+    <path d="M31 31 L52 52"/>
+    <path d="M45 45 L51 39"/>
+  </g>
+  <circle cx="22" cy="22" r="4.5" fill="#F2462E"/>
+</svg>
