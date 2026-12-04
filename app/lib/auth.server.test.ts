@@ -229,23 +229,39 @@ describe("token cache file", () => {
     return { tokenCache, cacheHasChanged: changed };
   };
 
-  it("loads the saved sign-in once, and saves changes readable by the owner only", async () => {
-    await mkdir((await import("./cache-dir.server")).CACHE_DIR, { recursive: true });
-    await writeFile(auth.AUTH_FILE, '{"saved":true}');
+  it("hands MSAL the saved sign-in before every access, also one saved after start-up", async () => {
+    // Regression: the plugin read the file only once. MSAL restores its memory
+    // from the plugin before every silent token request, so a sign-in made
+    // after start-up was wiped ("sign-in expired", then signed out).
     await auth.currentUser(); // creates the MSAL client, which receives the plugin
     const plugin = fake.state.plugin!;
 
-    const first = context(false);
-    await plugin.beforeCacheAccess(first);
-    expect(first.tokenCache.deserialize).toHaveBeenCalledWith('{"saved":true}');
-    const second = context(false);
-    await plugin.beforeCacheAccess(second);
-    expect(second.tokenCache.deserialize).not.toHaveBeenCalled();
+    const before = context(false);
+    await plugin.beforeCacheAccess(before); // nobody signed in yet
+    expect(before.tokenCache.deserialize).toHaveBeenCalledWith("{}");
+
+    await mkdir((await import("./cache-dir.server")).CACHE_DIR, { recursive: true });
+    await writeFile(auth.AUTH_FILE, '{"saved":true}'); // signed in after start-up
+    for (let i = 0; i < 2; i++) {
+      const later = context(false);
+      await plugin.beforeCacheAccess(later);
+      expect(later.tokenCache.deserialize).toHaveBeenCalledWith('{"saved":true}');
+    }
+  });
+
+  it("saves changes readable by the owner only, and reads its own latest save", async () => {
+    await mkdir((await import("./cache-dir.server")).CACHE_DIR, { recursive: true });
+    await writeFile(auth.AUTH_FILE, '{"saved":true}');
+    await auth.currentUser();
+    const plugin = fake.state.plugin!;
 
     await plugin.afterCacheAccess(context(false, "unchanged"));
     expect(await readFile(auth.AUTH_FILE, "utf8")).toBe('{"saved":true}');
     await plugin.afterCacheAccess(context(true, '{"new":true}'));
     expect(await readFile(auth.AUTH_FILE, "utf8")).toBe('{"new":true}');
     expect((await stat(auth.AUTH_FILE)).mode & 0o777).toBe(0o600);
+    const next = context(false);
+    await plugin.beforeCacheAccess(next);
+    expect(next.tokenCache.deserialize).toHaveBeenCalledWith('{"new":true}');
   });
 });
