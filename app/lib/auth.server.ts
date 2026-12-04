@@ -41,21 +41,27 @@ export class SignInRequiredError extends Error {
 }
 
 // ---------------------------------------------------------------------------
-// Token cache on disk: loaded once, written atomically (0600) after changes.
+// Token cache on disk: read before every cache access, written atomically
+// (0600) after changes.
 // ---------------------------------------------------------------------------
 
-let loaded = false;
 let writes: Promise<unknown> = Promise.resolve();
 
 const cachePlugin: ICachePlugin = {
+  // Must hand MSAL the file every time, not only the first time: before each
+  // silent token request MSAL clears its memory and restores it from what this
+  // last gave it. Reading only once (at start-up, before anyone had signed in)
+  // made every token request wipe a later sign-in: "sign-in expired", then
+  // signed out.
   async beforeCacheAccess(context: TokenCacheContext) {
-    if (loaded) return;
-    loaded = true;
+    await writes; // see our own latest save
+    let saved = "{}"; // no file yet: signed out
     try {
-      context.tokenCache.deserialize(await readFile(AUTH_FILE, "utf8"));
+      saved = await readFile(AUTH_FILE, "utf8");
     } catch {
-      // no file yet, or unreadable: start signed out
+      // keep "{}"
     }
+    context.tokenCache.deserialize(saved);
   },
   async afterCacheAccess(context: TokenCacheContext) {
     if (!context.cacheHasChanged) return;
@@ -228,6 +234,9 @@ export const credential: TokenCredential = {
     } catch (error) {
       if (error instanceof SignInRequiredError) throw error;
       if (error instanceof InteractionRequiredAuthError) {
+        // MSAL's error code only (no tokens, no user details), so the cause can
+        // be found in the logs.
+        console.error("Key Vault token needs a new sign-in:", error.errorCode, error.subError || "");
         throw new SignInRequiredError(SIGN_IN_EXPIRED);
       }
       throw error;
