@@ -169,7 +169,16 @@ describe("sign-in flow", () => {
 });
 
 describe("credential for Key Vault", () => {
-  const me = { homeAccountId: "me", username: "me@contoso.example", tenantId: "t-1" };
+  const me = { homeAccountId: "me.t-1", username: "me@contoso.example", tenantId: "t-1" };
+
+  it("picks the home tenant when MSAL lists the account once per tenant", async () => {
+    // After a token for a vault in another tenant, MSAL lists that tenant first here.
+    fake.state.accounts = [{ ...me, tenantId: "t-2" }, me];
+    expect(await auth.currentUser()).toMatchObject({ tenantId: "t-1" });
+    fake.state.silent.mockResolvedValue({ accessToken: "t", expiresOn: new Date("2030-01-01T00:00:00Z") });
+    await auth.credential.getToken("https://vault.azure.net/.default");
+    expect(fake.state.silent).toHaveBeenCalledWith(expect.objectContaining({ account: me }));
+  });
 
   it("needs a signed-in account", async () => {
     await expect(auth.credential.getToken("https://vault.azure.net/.default")).rejects.toMatchObject({
@@ -184,10 +193,23 @@ describe("credential for Key Vault", () => {
     fake.state.silent.mockResolvedValue({ accessToken: "the-token", expiresOn });
     const token = await auth.credential.getToken(["https://vault.azure.net/.default"], { tenantId: "t-2" });
     expect(token).toEqual({ token: "the-token", expiresOnTimestamp: expiresOn.getTime() });
+    // The account must name the vault's tenant too, or MSAL returns the home
+    // tenant's cached token and Key Vault refuses it (AKV10032).
+    expect(fake.state.silent).toHaveBeenCalledWith({
+      account: { ...me, tenantId: "t-2" },
+      scopes: ["https://vault.azure.net/.default"],
+      authority: "https://login.microsoftonline.com/t-2",
+    });
+  });
+
+  it("uses the home tenant when Key Vault names none", async () => {
+    fake.state.accounts = [me];
+    fake.state.silent.mockResolvedValue({ accessToken: "t", expiresOn: new Date("2030-01-01T00:00:00Z") });
+    await auth.credential.getToken("https://vault.azure.net/.default");
     expect(fake.state.silent).toHaveBeenCalledWith({
       account: me,
       scopes: ["https://vault.azure.net/.default"],
-      authority: "https://login.microsoftonline.com/t-2",
+      authority: undefined,
     });
   });
 
