@@ -1,9 +1,8 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-vi.mock("@azure/identity", () => ({ DefaultAzureCredential: class {} }));
 
 import { CACHE_DIR } from "./keyvault.server";
 import { listRecentVaults, recordRecentVault, removeRecentVault } from "./recent-vaults.server";

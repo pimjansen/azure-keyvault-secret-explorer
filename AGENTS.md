@@ -12,7 +12,8 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - Editing and **saving** a secret: the wrench icon on each row opens `/vaults/:vaultName/secrets/:secretName`. It has the value (hidden until "Show value"), content type, enabled, activation and expiration dates (UTC), and tags. Certificate-backed secrets are read-only, and disabled secrets show no value (Key Vault refuses to return it).
 - **Deleting** a secret: the trash icon on each row asks for confirmation in a dialog, then soft-deletes. Never purges.
 - **Recent vaults** on the start page, under the input: the last 10 opened vaults (newest first), each with its saved secret count and fetch time, and an X to remove it from the list (only from the list: the saved secret list stays).
-- **Docker image + `kv` command**: the image includes the Azure CLI and uses the host's `az login` (mounted `~/.azure`). The `kv` shell function (`scripts/kv.sh`, installed with `scripts/install.sh` via `curl … | sh`, or pasted from the README) starts it on `127.0.0.1:4280` and opens the browser; users need only Docker, `az login` and the public image, no clone. `Taskfile.yml` holds the dev, Docker and publish tasks.
+- **Sign-in inside the app**: "Sign in with Microsoft" on the start page (authorization code + PKCE, the same browser flow as `az login`), tokens for Key Vault only, kept in the cache folder so a restart or `kv update` keeps you signed in; sign out on the start page. Pages that talk to Key Vault send signed-out visitors to sign-in and back.
+- **Docker image + `kv` command**: a plain Node image (no Azure CLI, ~310 MB on disk, ~70 MB download). The `kv` shell function (`scripts/kv.sh`, installed with `scripts/install.sh` via `curl … | sh`, or pasted from the README) starts it on `127.0.0.1:4280` and opens the browser; users need only Docker and the public image: no Azure CLI, no clone. `Taskfile.yml` holds the dev, Docker and publish tasks.
 
 **Not built yet:** creating secrets, version history, recovering deleted secrets, keys, certificates, listing vaults. Record new scope under "Decisions" as it is agreed.
 
@@ -23,12 +24,12 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 | Framework | React Router 8.5, **framework mode** (`@react-router/dev`, `react-router.config.ts`) |
 | Rendering | SSR on (`ssr: true` in `react-router.config.ts`) |
 | UI | React 19, Tailwind CSS 4 (Vite plugin, `app/app.css`), **shadcn/ui** (style `radix-nova`, Radix base, neutral, `components.json`), lucide-react icons, Sonner toasts, Geist font (bundled) |
-| Azure | `@azure/identity` (`DefaultAzureCredential`), `@azure/keyvault-secrets` (`SecretClient`), server-side only |
+| Azure | `@azure/msal-node` (`PublicClientApplication`, in-app sign-in, `app/lib/auth.server.ts`), `@azure/keyvault-secrets` (`SecretClient`) with the app's own `TokenCredential`, server-side only. No `@azure/identity` |
 | Build | Vite 8 |
 | Language | TypeScript 5.9, `strict` |
 | Runtime | **Node 26 only** (`engines.node: ">=26 <27"`, `.nvmrc`) |
 | Package manager | **pnpm 12.23.0 only** (`packageManager` in `package.json`) |
-| Container | `Dockerfile`: build stage `node:26-trixie-slim` (on `$BUILDPLATFORM`, pnpm via `npm i -g`, Node 26 has no Corepack); runtime `mcr.microsoft.com/azure-cli:2.93.0` (Azure Linux) plus the `node` binary copied from `node:26-trixie-slim` and `libatomic`. ~1.3 GB, almost all Azure CLI. Published multi-arch (amd64 + arm64) as the public image `ghcr.io/pimjansen/azure-keyvault-secret-explorer` |
+| Container | `Dockerfile`: build stage `node:26-trixie-slim` (on `$BUILDPLATFORM`, pnpm via `npm i -g`, Node 26 has no Corepack); runtime `node:26-alpine` with the production `node_modules` and `build/`. ~310 MB on disk (257 MB is the Node base, 141 MB of it the `node` binary; the app ~44 MB), ~70 MB compressed. Published multi-arch (amd64 + arm64) as the public image `ghcr.io/pimjansen/azure-keyvault-secret-explorer` |
 | Lint | ESLint 10 (flat config, `eslint.config.js`): `@eslint/js` recommended, `typescript-eslint` recommended, `eslint-plugin-react-hooks` 7 recommended (React Compiler rules; `exhaustive-deps` as error). `app/components/ui/` (generated) is not linted. No jsx-a11y: it does not support ESLint 10 yet |
 | Tests | Vitest 5 (`vitest.config.ts`, separate from `vite.config.ts`), node environment, tests next to the code as `app/**/*.test.ts` |
 | Tasks | [Task](https://taskfile.dev) 3 (`Taskfile.yml`) |
@@ -66,16 +67,17 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - `expired` is not stored. The loader works it out at request time, because a snapshot can be days old.
 - `app/entry.server.tsx` (from `react-router reveal entry.server`) raises `streamTimeout` from 5 s to 120 s for those streams. A vault that takes longer than that shows the partial list plus an error.
 - Bots, including `curl` with its default user agent, get the fully loaded page (`onAllReady` in `entry.server.tsx`). To test streaming with `curl`, send a browser `User-Agent`.
-- **Request guard** (`app/lib/request-guard.server.ts`, run by the root `middleware` in `root.tsx`). The app acts with the user's own Azure login and has no sign-in, so it must only answer the user's own browser. Every request's `Host` must be `localhost`, `127.0.0.1` or `[::1]` (plus `ALLOWED_HOSTS`, comma-separated), against DNS rebinding. Non-GET/HEAD requests are refused when `Sec-Fetch-Site` is not `same-origin`/`none` or the `Origin` host differs from `Host` (CSRF). Refusals are 403. React Router's own cross-origin action check can answer 400 first; either way the action does not run. Keep both checks when adding routes or actions.
+- **Request guard** (`app/lib/request-guard.server.ts`, run by the root `middleware` in `root.tsx`). The app acts with one signed-in Azure account for whoever can reach it (no per-browser session), so it must only answer the user's own browser. Every request's `Host` must be `localhost`, `127.0.0.1` or `[::1]` (plus `ALLOWED_HOSTS`, comma-separated), against DNS rebinding. Non-GET/HEAD requests are refused when `Sec-Fetch-Site` is not `same-origin`/`none` or the `Origin` host differs from `Host` (CSRF). Refusals are 403. React Router's own cross-origin action check can answer 400 first; either way the action does not run. Keep both checks when adding routes or actions.
 - Recent vaults live in `.cache/keyvault/_recent.json` (`app/lib/recent-vaults.server.ts`), same folder and file mode as the snapshots, at most 10, names validated on read. A vault is recorded by the list loader only after it loaded without error (`void recordRecentVault(...)`), so typos never show up. Writes are serialised through a promise queue and atomic. The file name starts with `_`, which can never be a vault name, so it cannot clash with a snapshot.
-- **Docker**: the container reaches Azure only through the Azure CLI (`AZURE_TOKEN_CREDENTIALS=AzureCliCredential`), with the host's `~/.azure` mounted at `/azure` (`AZURE_CONFIG_DIR`) read-write, so token refreshes are written back. That needs a plaintext MSAL cache (`~/.azure/msal_token_cache.json`), which is what `az` uses on macOS and Linux. Snapshots and recent vaults go to the `/data` volume (`KEYVAULT_CACHE_DIR=/data/keyvault`). Always publish the port on `127.0.0.1` only. The production dependencies have no native addons, which is why the build stage can run on the build platform and its `node_modules` be copied into another architecture. Re-check that when adding dependencies.
+- **Sign-in** (`app/lib/auth.server.ts`): MSAL `PublicClientApplication`, authorization code with PKCE, authority `organizations` (or `KV_TENANT_ID`), client ID of the Azure CLI's public client (`04b07795-…`, as Microsoft's SDKs use it; `KV_CLIENT_ID` overrides). **Only ever request `https://vault.azure.net/.default`**: never add Graph, ARM or other scopes without the user's decision. Microsoft only accepts `http://localhost:<port>` without a path as return address for that client, so `redirectUriFor` always builds that (port from the request's Host) and the home loader finishes the sign-in (`isSignInReturn`, `finishSignIn`). Pending sign-ins (state → PKCE verifier, return path) live in server memory for 10 minutes and are single-use; `returnTo` passes `safeReturnTo` (local paths only). One account at a time. The token cache (with the refresh token) is `_auth.json` in the cache folder, written atomically with mode 0600; sign-out removes the accounts and the file. The `credential` passes the tenant from Key Vault's challenge as authority (vaults in other tenants). No account or `InteractionRequiredAuthError` → `SignInRequiredError` (401 via `describeError`), shown with a "Sign in again" button (`SignInAgain`, messages in `app/lib/sign-in.ts`). Loaders of pages that talk to Key Vault call `requireSignIn(request)` first. Links to `/auth/login` use `reloadDocument` (it redirects to Microsoft). The real Microsoft round trip cannot be tested automatically: `auth.server.test.ts` fakes MSAL.
+- **Docker**: the image is Node and the app only. Sign-in, snapshots and recent vaults go to the `/data` volume (`KEYVAULT_CACHE_DIR=/data/keyvault`). Always publish the port on `127.0.0.1` only. The production dependencies have no native addons, which is why the build stage can run on the build platform and its `node_modules` be copied into another architecture. Re-check that when adding dependencies. Build-only packages (shadcn, CodeMirror, fonts, `tw-animate-css`, `lucide-react`) are devDependencies, so they stay out of the image: client code is bundled, and `lucide-react` is bundled into the server build too (`ssr.noExternal` in `vite.config.ts`). A package the server build imports at runtime must be a dependency (check the imports at the top of `build/server/index.js`).
 - **`kv` is a shell function, not a script** (the user's wish: only the image, nothing else). `scripts/kv.sh` holds it; the README shows the same text for pasting into `~/.zshrc`/`~/.bashrc`, and `scripts/kv.test.ts` fails when they differ, when the default image differs from `IMAGE` in `Taskfile.yml`, or when the port is not bound to 127.0.0.1. Change `scripts/kv.sh` and copy it into the README. **Installer** (`scripts/install.sh`, POSIX `sh`: it runs under dash on Linux): downloads `kv.sh` from `main` to `~/.config/kv/kv.sh`, refuses a download without `kv() {`, adds one guarded load line (with a marker comment) to `~/.zshrc`, `~/.bashrc` or, for bash on macOS, `~/.bash_profile`, is idempotent (run again = update), warns about an existing `alias kv=` (it would hide the function), and `--uninstall` removes exactly its lines and the file. It never touches Docker images or volumes. `scripts/install.test.ts` runs it with `sh` against a temporary HOME. It must work in bash and zsh (no arrays, no `[[ ]]`-only features). Settings: `KV_IMAGE` (default `ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest`), `KV_PORT` (4280). Container `kv-explorer`, volume `kv-explorer-data`. `task docker:run`/`docker:stop` source it with the local image; `task kv:shell` prints it.
 - **Versions are git tags** (`vX.Y.Z`, semantic versioning); `package.json` has no `version` (the user's choice: `task release` asks for the bump). `scripts/release` (via `task release`, or `task release -- patch|minor|major|X.Y.Z`) only runs on a clean `main` equal to `origin/main`, shows the commits since the latest stable tag, offers the next patch/minor/major, refuses invalid, existing or older versions and an already released commit, asks for confirmation, then pushes only the tag (no commit, so it works with a protected `main`). `release.yml` refuses a tag that is not a version or not on `main` (checkout with full history), runs the same checks as CI, then builds each platform **natively** (no QEMU: `ubuntu-24.04` for amd64, `ubuntu-24.04-arm` for arm64, free for public repositories), starts each image on its own platform, pushes them by digest (with provenance and SBOM), and a last job combines both into one multi-platform image tagged `:<version>`, `:<major>.<minor>`, `:<major>` and `:latest` (not for pre-release tags). It warns if the package is not publicly pullable. `task docker:publish` is the manual fallback from this machine (needs `task docker:login`, which logs in to ghcr.io with `gh auth token`).
 - **CI must stay green on pull requests** (`ci.yml`): `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and a native Docker build on amd64 and on arm64 that starts the container and loads `/` (needs no Azure login). The Docker build caches use one scope per architecture (`scope=amd64|arm64`), shared by CI and release, so a release after green CI builds from cache. Run `task check` (the same four steps) before calling a change done.
 - **Lint**: fix findings instead of disabling rules. The React Hooks rules mean: no `ref.current` reads or writes during render (update refs in an effect), no `setState` directly in an effect body (derive the state, or set it in an event handler or async callback), and callbacks an effect must not re-run for go through `useEffectEvent` (see `useLiveSecrets` in `vault-secrets.tsx`).
-- **Tests** run without Azure: `@azure/identity` and `@azure/keyvault-secrets` are mocked with `vi.mock` (see `keyvault.server.test.ts`), and `KEYVAULT_CACHE_DIR` points to a fresh temporary folder (set in `vitest.config.ts`), so tests never touch `.cache/`. Use made-up names and values only. Keep logic testable by putting it in pure modules in `app/lib/` (as with `secret-form.server.ts` and `detect-language.ts`) instead of inside route modules or the CodeMirror module. New behaviour in `app/lib/` gets a test.
+- **Tests** run without Azure: `@azure/msal-node` (in `auth.server.test.ts`), `./auth.server` and `@azure/keyvault-secrets` are mocked with `vi.mock` (see `keyvault.server.test.ts`), and `KEYVAULT_CACHE_DIR` points to a fresh temporary folder (set in `vitest.config.ts`), so tests never touch `.cache/`. Use made-up names and values only. Keep logic testable by putting it in pure modules in `app/lib/` (as with `secret-form.server.ts` and `detect-language.ts`) instead of inside route modules or the CodeMirror module. New behaviour in `app/lib/` gets a test.
 - The repository uses **SHA-256** object format (like the GitHub repository). `actions/checkout` must be v7 or later, which detects it; older versions fail. Some other git tools do not support SHA-256 yet.
-- To test locally you need `az login`. `az keyvault list` shows the vaults your login can see.
+- To test locally, sign in in the app (any port on `localhost`). The Azure CLI is not needed; `az keyvault list` is still a handy way to see which vaults your account can see.
 - Before you call a change done, run `task check` (lint, typecheck, tests, build).
 
 ## Commands
@@ -110,15 +112,21 @@ app/
   entry.server.tsx  # SSR entry (revealed), streamTimeout 120 s
   routes.ts         # route config
   routes/
-    home.tsx            # /  vault name form (GET ?vault=), redirects to the secrets page; recent vaults, action: remove-recent
+    home.tsx            # /  vault name form (GET ?vault=), redirects to the secrets page; recent vaults, action: remove-recent; sign-in/out box; finishes Microsoft's sign-in return (?code&state)
+    auth-login.tsx      # /auth/login?returnTo=  redirects to Microsoft's sign-in
+    auth-logout.tsx     # /auth/logout  action: sign out
     vault-secrets.tsx   # /vaults/:vaultName/secrets  cached/first-load modes, streamed table, filter, action: refresh | delete, delete dialog
     secret-edit.tsx     # /vaults/:vaultName/secrets/:secretName  streamed edit form, save action + validation, leave dialog, no-store
   components/
     ui/                 # shadcn/ui components (generated; adapt sparingly)
     secret-value-editor.tsx  # value editor component (CodeMirror host, wrap toggle, stats)
     code-editor.client.ts    # CodeMirror setup, browser-only, lazy-loaded
+    sign-in-again.tsx        # "Sign in again" button for 401 errors
   lib/
-    keyvault.server.ts  # credential, SecretClient per vault, SecretListing, snapshots, checkSecretTarget, readSecretDetail, saveSecret, deleteSecret, Azure error mapping
+    auth.server.ts      # in-app sign-in (MSAL): start/finish, requireSignIn, signOut, token cache (_auth.json), Key Vault credential
+    sign-in.ts          # sign-in messages shared by server and client
+    cache-dir.server.ts # CACHE_DIR (KEYVAULT_CACHE_DIR)
+    keyvault.server.ts  # SecretClient per vault, SecretListing, snapshots, checkSecretTarget, readSecretDetail, saveSecret, deleteSecret, Azure error mapping
     recent-vaults.server.ts  # recent vaults list (_recent.json): record, remove, list with snapshot info
     secret-form.server.ts    # parse + validate the edit form (parseSecretForm, parseInputDate, limits)
     detect-language.ts       # detectLanguage() for the editor's highlighting (pure)
@@ -127,7 +135,7 @@ app/
     utils.ts            # cn() (shadcn)
     vault-name.ts       # isValidVaultName(), isValidSecretName() (shared server/client)
   app.css           # Tailwind entry
-.cache/keyvault/    # saved secret lists per vault + _recent.json (gitignored)
+.cache/keyvault/    # saved secret lists per vault + _recent.json + _auth.json (sign-in) (gitignored)
 .agents/skills/react-router/   # React Router reference docs for agents
 scripts/kv.sh       # the kv shell function (start/open, stop, update, logs, status), copied into the README
 scripts/kv.test.ts  # keeps the README copy, the image name and the 127.0.0.1 binding in step
@@ -143,22 +151,23 @@ vitest.config.ts    # Vitest config (temp cache dir, no React Router plugin)
 react-router.config.ts
 vite.config.ts
 pnpm-workspace.yaml # pnpm settings (engineStrict)
-Dockerfile          # Azure CLI runtime image, see Stack and Rules
+Dockerfile          # Node (alpine) runtime image, see Stack and Rules
 .dockerignore
 README.md           # user-facing: running with kv, security, development, publishing
 ```
 
 ## Decisions
 
+- **2026-12-04:** Users sign in inside the app with their own Microsoft account (the user's choice, over keeping the Azure CLI in the image or mounting its token cache). Replaces the Azure CLI in the image and `DefaultAzureCredential`. The image only needs Docker on the user's machine and drops from ~1.35 GB to ~310 MB. Tokens are requested for Key Vault only. The Azure CLI's public client ID is the default, so no app registration is needed; `KV_CLIENT_ID`/`KV_TENANT_ID` allow an own registration or tenant.
 - **2026-12-03:** The code is a **public** GitHub repository (`pimjansen/azure-keyvault-secret-explorer`, SHA-256). The image is published **publicly on GHCR** (`ghcr.io/pimjansen/azure-keyvault-secret-explorer`, amd64 + arm64) by GitHub Actions on version tags, with the built-in `GITHUB_TOKEN` (the user's choice; replaces the Docker Hub plan). The `kv` alias runs it and opens the browser.
 - **2026-12-03:** Every pull request must pass CI (`ci.yml`): lint, typecheck, tests, build and a Docker build that starts (the user's wish).
-- **2026-12-03:** Inside the container, Azure access goes through the Azure CLI installed in the image, using the host's mounted `~/.azure` (the user's choice, over passing tokens or a service principal). The price is a ~1.3 GB image.
+- **2026-12-03:** Inside the container, Azure access goes through the Azure CLI installed in the image, using the host's mounted `~/.azure` (the user's choice, over passing tokens or a service principal). The price is a ~1.3 GB image. *Replaced on 2026-12-04 by in-app sign-in.*
 - **2026-12-03:** The app only serves `localhost` and refuses cross-site writes (request guard), because it acts with the user's own Azure identity.
 - **2026-12-03:** Recent vaults on the start page, removable by hand (the user's wish). Stored server-side next to the snapshots, not in the browser, so they survive in the Docker volume.
 - **2026-12-03:** React Router in framework mode, from the official `create-react-router` template.
 - **2026-12-03:** SSR stays on (template default).
 - **2026-12-03:** pnpm (12.23.0) instead of npm. Node restricted to 26, enforced with `engineStrict`.
-- **2026-12-03:** Azure access runs on the server with `DefaultAzureCredential`: `az login` locally, managed identity or service principal env vars when deployed. The app has no sign-in of its own yet, so every user acts with the server's identity. This was a default, not an explicit choice by the user, and can be revisited (see Open questions).
+- **2026-12-03:** Azure access runs on the server with `DefaultAzureCredential`: `az login` locally, managed identity or service principal env vars when deployed. The app has no sign-in of its own yet, so every user acts with the server's identity. This was a default, not an explicit choice by the user, and can be revisited (see Open questions). *Replaced on 2026-12-04 by in-app sign-in.*
 - **2026-12-03:** The user names the vault (form, then URL `/vaults/:vaultName/secrets`). Listing vaults through Azure Resource Manager is not built.
 - **2026-12-03:** Saving works the way the Azure portal does. A changed value creates a new version (`setSecret`) with all properties. Changed properties update the current version in place (`updateSecretProperties`). A cleared date also creates a new version with the same value, because the SDK cannot remove a date (undefined is not sent). Dates the user left at the same minute keep their exact stored value. Saving is refused with 409 if the version changed since the page was opened (the form posts `version`). The form only posts `value` when it changed. "Nothing changed" makes no write.
 - **2026-12-03:** Delete soft-deletes only (`beginDeleteSecret`, without waiting for the poller). 404 counts as already deleted. The secret is removed from the snapshot. Never purge.
@@ -171,6 +180,15 @@ README.md           # user-facing: running with kv, security, development, publi
 ## Log
 
 Newest at the top. One entry per piece of work: what changed and why.
+
+- **2026-12-04:** In-app sign-in replaces the Azure CLI (the user's point: the image was huge).
+  - **Why:** 735 MB of the 1.35 GB image was the Azure CLI, only there to reuse the host's `az login`.
+  - **Sign-in:** `@azure/msal-node` with PKCE and the Azure CLI's public client, Key Vault scope only, token cache in `_auth.json` (0600). New routes `/auth/login` and `/auth/logout`; the start page shows who is signed in. Pages that need Key Vault redirect to sign-in and back; expired sign-ins show "Sign in again". `@azure/identity` is gone.
+  - **Image:** runtime `node:26-alpine`; build-only packages moved to devDependencies and `lucide-react` bundled into the server build, so production `node_modules` went from 193 MB to 43 MB. Measured locally (arm64): 1.35 GB → 309 MB on disk, 71 MB compressed. 257 MB of that is the Node base image.
+  - **`kv` and the installer:** no `~/.azure` mount and no `az login` check any more; the installer no longer looks for `az`. The release workflow's image description says so, and its version label is now `1.2.3` instead of `v1.2.3`.
+  - **Tests:** 18 new tests for the sign-in (fake MSAL): only the Key Vault scope, PKCE, single-use state, Microsoft's error, return path checks, one account, sign-out deletes the file, silent tokens in the vault's tenant, expired sign-in, cache file 0600. 120 tests in total.
+  - **Checked in the container:** the start page shows "Sign in with Microsoft"; a vault page redirects to `/auth/login?returnTo=…`; that redirects to Microsoft with only the Key Vault scope and `redirect_uri=http://localhost:<host port>`; a foreign Host gets 403, a forged return is refused; the health check passes.
+  - **Not yet checked:** a real sign-in (needs a person). Microsoft defers the return-address check until after the sign-in, so it cannot be tested in advance.
 
 - **2026-12-03:** Added `scripts/install.sh`, so other users get `kv` with one command (the user's wish): `curl -fsSL …/main/scripts/install.sh | sh`.
   - **What it does:** installs the function to `~/.config/kv/kv.sh` and adds one guarded load line to the shell startup file. Running it again updates `kv`; `--uninstall` removes it.
@@ -258,10 +276,11 @@ Newest at the top. One entry per piece of work: what changed and why.
 - No license file yet: without one, others may not reuse the public code. Which license?
 - Saving and deleting have only been tested on paths that do not write (validation, the stale-version conflict, nothing changed, the delete dialog's Cancel). A real save and a real delete against a vault have not been run yet. Which secret may be used for that is the user's call.
 
-- Should users sign in with their own Entra ID account (on-behalf-of), instead of everyone using the server's `DefaultAzureCredential` identity? This matters as soon as the app is shared or deployed.
+- The in-app sign-in has not yet completed a real Microsoft round trip (it needs a person at the sign-in page). Everything up to Microsoft's sign-in page was checked. If Microsoft refuses the return address for the Azure CLI client, the fallback is an own app registration (`KV_CLIENT_ID`).
+- Hosting it for others would need a sign-in per browser session (today one signed-in account per running app, which is right for `kv` on your own machine).
 - Which features come next: reading a secret value, listing vaults (Azure Resource Manager), keys, certificates, version history?
 - The cache is per server instance and is not shared between instances. Fine for one instance; with several, use a shared store.
-- Where does it run: for now locally in Docker via `kv` (decided). Hosting it for others (App Service or Container Apps) would first need its own sign-in (see above) and a different request guard.
+- Where does it run: for now locally in Docker via `kv` (decided). Hosting it for others (App Service or Container Apps) would first need per-session sign-in (see above) and a different request guard.
 - Should SSR stay on, or should this be a client-only SPA?
 
 ## Keeping this file up to date
