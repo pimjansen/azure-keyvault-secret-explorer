@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- App icon (large sizes). The tab icon, favicon.svg, is a bolder variant for 16-32 px. -->
+  <rect width="64" height="64" rx="14" fill="#1D4A35"/>
+  <g fill="none" stroke="#EEE5D4" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="23" cy="23" r="10"/>
+    <path d="M30.5 30.5 L50 50"/>
+    <path d="M42 42 L47.5 36.5"/>
+    <path d="M50 50 L54.5 45.5"/>
+  </g>
+  <circle cx="23" cy="23" r="3.5" fill="#F2462E"/>
+</svg>
