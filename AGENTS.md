@@ -57,6 +57,7 @@ A web application for browsing and managing Azure Key Vault content (secrets, ke
 - **Use shadcn/ui for all UI building blocks** (the user's choice): `Button` (also as `asChild` around a `Link`), `Input`, `Label`, `Checkbox`, `Badge`, `Table`, `Skeleton`, `Tooltip`, `AlertDialog` for every confirmation (never `window.confirm`), and `toast` from `sonner` for results (save, delete, refresh). Add components with `pnpm dlx shadcn@latest add <name>`; they land in `app/components/ui/`. Colours use the theme tokens (`text-muted-foreground`, `bg-muted`, `border-input`, `text-destructive`…), not raw `gray-*`/`blue-*`.
 - **Dark mode follows the operating system** (`prefers-color-scheme`). shadcn's init adds `@custom-variant dark (&:is(.dark *))` and a `.dark {}` block. Both were changed: the variant line is removed, and the dark tokens sit in `@media (prefers-color-scheme: dark) { :root { … } }`. Re-check this after any `shadcn init`/theme update. `sonner.tsx` uses `theme="system"` (no `next-themes`).
 - **Colour palette, 60/30/10** (the user's choice), as tokens in `app/app.css`: cream `#EEE5D4` (60%: backgrounds), dark green `#1D4A35` (30%: text, buttons, borders), red `#F2462E` (10%: extreme highlights only: the page's one main call to action, keyboard focus (`--ring`), toggled tools, errors (`--destructive`)). Dark mode swaps cream and green; red stays. Every other token is a tint of these three (mix or transparency), never a new hue. Red is `--highlight`/`--highlight-foreground` (`bg-highlight`, `text-highlight`): use it sparingly. The main call to action is `<Button variant="cta">` (added to `ui/button.tsx`): today "Sign in with Microsoft" on the start page when signed out, otherwise "List secrets", and "Save" on the edit page: one per page. Toggled tools use it when on: the "Wrap long lines" checkbox and "Hide value"; form checkboxes such as Enabled stay green. The CodeMirror editor takes its gutter, active line, selection, cursor and trailing-space colours from the tokens; syntax colours stay CodeMirror's. Red on cream is 2.95:1 and red on green 2.73:1: fine for fills, rings and icons, too weak for long red text, so keep red text short (one line of error, a date).
+- **Depth, not flat** (the user's point): every page has the green **app bar** (`AppBar` in `root.tsx`: name linking to `/`, the signed-in account and Sign out; the root `loader` returns `currentUser()`). Content sits on **cards**: `rounded-xl border bg-card shadow-sm` (cream lighter than the page). Used for the start page's form, sign-in box and recent vaults, the secrets table (header row `bg-muted`) and the edit form. Shadows are tinted with the palette (`--shadow-color`: green in light, black in dark), set via `--shadow-xs/sm/md` in `app/app.css`. Sticky table cells take the background of what they sit on (`bg-card` rows, `bg-muted` header). Main buttons carry a small shadow (`default`, `cta`).
 - Icons come from `lucide-react`. Icon-only buttons get an `aria-label` and a `Tooltip`.
 - Fonts: Geist via `@fontsource-variable/geist` (bundled). No Google Fonts requests.
 - Send dates to the browser as ISO strings and format them in UTC with a fixed format. Work out anything that depends on "now" (such as `expired`) in the loader, so server and client render the same markup.
@@ -109,7 +110,7 @@ task kv:shell     # print the kv function for ~/.zshrc / ~/.bashrc
 
 ```
 app/
-  root.tsx          # HTML shell, layout, error boundary, request-guard middleware
+  root.tsx          # HTML shell, app bar (signed-in account, sign out), root loader (currentUser), error boundary, request-guard middleware
   entry.server.tsx  # SSR entry (revealed), streamTimeout 120 s
   routes.ts         # route config
   routes/
@@ -188,6 +189,11 @@ Newest at the top. One entry per piece of work: what changed and why.
   - **Fix:** the credential passes the account with the vault's tenant. Because MSAL then lists the account once per tenant, `account()` now picks the home entry, so the user shown and sign-out are unchanged.
   - **Tests:** 2 new (home tenant when none is named; home entry when the guest entry is listed first). Each fails when its fix is removed.
   - **Checked:** with the real sign-in (in memory, the file was not written), the Key Vault SDK listed the versions of a secret in a vault in another tenant (metadata only, no value).
+- **2026-12-04:** Gave the pages depth (the user found the new colours flat).
+  - **App bar:** a green bar on every page with the app name and, when signed in, the account and Sign out (moved there from the start page). The root loader provides the user.
+  - **Cards with tinted shadows:** the start page's form, sign-in box and recent vaults (one card, divided rows, icon tiles), the secrets table (tinted header row) and the edit form. The start page's heading became "Open a Key Vault" with a subtitle, since the name is in the bar.
+  - **Fix:** "Hide value" was not red, because the ghost button's `aria-expanded` style won; it now uses `aria-expanded:text-highlight`.
+  - **Checked** by screenshot in light and dark: the real pages, with made-up data in a temporary cache folder and a temporary fake user and secret (env-gated hooks, reverted).
 - **2026-12-04:** Colour scheme cream / dark green / red, 60/30/10 (the user's palette).
   - **Tokens:** `app/app.css` replaces shadcn's neutral greys with the palette; dark mode swaps cream and green. New `--highlight` token and `cta` button variant for the red.
   - **Red is used for:** "Sign in with Microsoft" (signed out) or "List secrets" (signed in), and "Save" (main call to action), focus rings, the "Wrap long lines" checkbox and "Hide value" when on, errors, expired dates, and the trailing-space marker in the editor.

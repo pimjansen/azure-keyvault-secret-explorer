@@ -244,7 +244,10 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
         </p>
       )}
 
-      <Form method="post" className="mt-6 flex min-w-0 flex-col gap-6">
+      <Form
+        method="post"
+        className="mt-6 flex min-w-0 flex-col gap-6 rounded-xl border bg-card p-6 shadow-sm"
+      >
         <input type="hidden" name="version" value={secret.version ?? ""} />
         {/* Only a changed value is sent: no value means "keep it". */}
         {valueChanged && <input type="hidden" name="value" value={form.value} />}
@@ -264,7 +267,7 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
                   onClick={() => setShowValue((v) => !v)}
                   aria-controls="value"
                   aria-expanded={showValue}
-                  className={showValue ? "text-highlight hover:text-highlight" : undefined}
+                  className="aria-expanded:text-highlight hover:aria-expanded:text-highlight"
                 >
                   {showValue ? <EyeOff /> : <Eye />}
                   {showValue ? "Hide value" : "Show value"}
