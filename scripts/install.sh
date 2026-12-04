@@ -90,9 +90,5 @@ fi
 
 say ""
 command -v docker >/dev/null 2>&1 || warn "Docker is not installed (or not on PATH). kv needs it."
-command -v az >/dev/null 2>&1 || warn "The Azure CLI (az) is not installed. kv uses your az login."
-if [ ! -f "$HOME/.azure/msal_token_cache.json" ]; then
-  say "Sign in to Azure once with: az login"
-fi
 say "Open a new terminal, then run: kv"
-say "(The first start downloads the image, about 1.3 GB. Later: kv update.)"
+say "Sign in with Microsoft on the page that opens. (Later: kv update.)"

@@ -43,6 +43,9 @@ import {
   toResponse,
 } from "~/lib/keyvault.server";
 import { recordRecentVault } from "~/lib/recent-vaults.server";
+import { SignInAgain } from "~/components/sign-in-again";
+import { requireSignIn } from "~/lib/auth.server";
+import { isSignInMessage } from "~/lib/sign-in";
 import type { Route } from "./+types/vault-secrets";
 
 export function meta({ params }: Route.MetaArgs) {
@@ -95,7 +98,8 @@ async function streamFrom(
 // A saved list is returned at once; if a refresh is running, its progress
 // streams along. Without a saved list (first visit), the loader waits only
 // for the first secrets and streams the rest.
-export async function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, request }: Route.LoaderArgs) {
+  await requireSignIn(request);
   const { vaultName } = params;
   const { snapshot, listing } = await getVault(vaultName);
 
@@ -331,6 +335,7 @@ export default function VaultSecrets({ loaderData }: Route.ComponentProps) {
           {mode === "cached"
             ? `Refresh failed: ${error} Still showing the list fetched earlier.`
             : `Loading stopped: ${error} Showing the ${items.length} that arrived; use Refresh to try again.`}
+          {isSignInMessage(error) && <SignInAgain className="mt-2 flex w-fit" />}
         </p>
       )}
 
@@ -485,7 +490,8 @@ export function ErrorBoundary({ error, params }: Route.ErrorBoundaryProps) {
         <span className="font-mono">{params.vaultName}</span>
       </h1>
       <p className="mt-3 text-muted-foreground">{message}</p>
-      <Button asChild variant="link" className="mt-6 h-auto px-0">
+      {isRouteErrorResponse(error) && error.status === 401 && <SignInAgain className="mt-4" />}
+      <Button asChild variant="link" className="mt-6 flex h-auto w-fit px-0">
         <Link to="/">
           <ArrowLeft /> Try another vault
         </Link>

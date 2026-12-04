@@ -1,15 +1,14 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient, type SecretProperties } from "@azure/keyvault-secrets";
 import { data } from "react-router";
 
+import { SignInRequiredError, credential } from "./auth.server";
+import { CACHE_DIR } from "./cache-dir.server";
 import { isValidSecretName, isValidVaultName } from "./vault-name";
 
-// Locally this resolves to the `az login` session; deployed, to a managed
-// identity or the AZURE_* environment variables of a service principal.
-const credential = new DefaultAzureCredential();
+// Tokens come from the in-app sign-in (auth.server.ts), for Key Vault only.
 
 const clients = new Map<string, SecretClient>();
 
@@ -55,9 +54,7 @@ function toSummary(p: SecretProperties): SecretSummary {
 
 export type Snapshot = { completedAt: number; items: SecretSummary[] };
 
-export const CACHE_DIR = path.resolve(
-  process.env.KEYVAULT_CACHE_DIR ?? ".cache/keyvault",
-);
+export { CACHE_DIR };
 const SNAPSHOT_VERSION = 1;
 
 const snapshots = new Map<string, Snapshot | null>();
@@ -462,16 +459,8 @@ export function describeError(
   const vaultName = typeof target === "string" ? target : target.vault;
   const secret = typeof target === "string" ? null : target.secret;
 
-  if (
-    e?.name === "CredentialUnavailableError" ||
-    e?.name === "AggregateAuthenticationError" ||
-    e?.name === "AuthenticationRequiredError"
-  ) {
-    return {
-      status: 401,
-      message:
-        "Could not sign in to Azure. Run `az login` locally, or configure a managed identity or service principal.",
-    };
+  if (error instanceof SignInRequiredError) {
+    return { status: 401, message: error.message };
   }
   if (e?.statusCode === 403) {
     return {

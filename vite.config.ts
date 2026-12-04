@@ -7,4 +7,9 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
   },
+  // Bundle the icons the server renders into the server build, so the 50 MB
+  // lucide-react package is not needed at runtime (smaller Docker image).
+  ssr: {
+    noExternal: ["lucide-react"],
+  },
 });

@@ -4,7 +4,7 @@ import path from "node:path";
 import type { SecretProperties } from "@azure/keyvault-secrets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The Azure SDK is replaced by a fake client: no network, no login needed.
+// The Key Vault SDK is replaced by a fake client: no network, no sign-in needed.
 const client = vi.hoisted(() => ({
   getSecret: vi.fn(),
   setSecret: vi.fn(),
@@ -13,7 +13,6 @@ const client = vi.hoisted(() => ({
   listPropertiesOfSecretVersions: vi.fn(),
   listPropertiesOfSecrets: vi.fn(),
 }));
-vi.mock("@azure/identity", () => ({ DefaultAzureCredential: class {} }));
 vi.mock("@azure/keyvault-secrets", () => ({
   SecretClient: class {
     constructor() {
@@ -22,6 +21,8 @@ vi.mock("@azure/keyvault-secrets", () => ({
   },
 }));
 
+import { SignInRequiredError } from "./auth.server";
+import { SIGN_IN_EXPIRED, SIGN_IN_REQUIRED } from "./sign-in";
 import {
   CACHE_DIR,
   type SecretChanges,
@@ -324,9 +325,12 @@ describe("listing, snapshots and delete", () => {
 describe("describeError", () => {
   const one = { vault: "v-1", secret: "s-1" };
 
-  it("maps a missing login to 401", () => {
-    expect(describeError({ name: "CredentialUnavailableError" }, "v-1").status).toBe(401);
-    expect(describeError({ name: "AggregateAuthenticationError" }, one).message).toMatch(/az login/);
+  it("maps a missing or expired sign-in to 401", () => {
+    expect(describeError(new SignInRequiredError(), "v-1")).toEqual({ status: 401, message: SIGN_IN_REQUIRED });
+    expect(describeError(new SignInRequiredError(SIGN_IN_EXPIRED), one)).toEqual({
+      status: 401,
+      message: SIGN_IN_EXPIRED,
+    });
   });
 
   it("gives a permission hint per operation", () => {

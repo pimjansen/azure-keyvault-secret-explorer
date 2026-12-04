@@ -87,9 +87,11 @@ jobs:
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE }}
+          # Only for the version label (1.2.3, not v1.2.3); this job pushes by digest.
+          tags: type=semver,pattern={{version}}
           labels: |
             org.opencontainers.image.title=Azure Key Vault Explorer
-            org.opencontainers.image.description=Local web app to browse, edit and delete Azure Key Vault secrets with your own az login.
+            org.opencontainers.image.description=Local web app to browse, edit and delete Azure Key Vault secrets, signed in with your own Microsoft account.
 
       # Build into the local image store first and start it on this platform,
       # so a broken image is never pushed.
@@ -188,7 +190,7 @@ jobs:
             type=semver,pattern={{major}}
           annotations: |
             org.opencontainers.image.title=Azure Key Vault Explorer
-            org.opencontainers.image.description=Local web app to browse, edit and delete Azure Key Vault secrets with your own az login.
+            org.opencontainers.image.description=Local web app to browse, edit and delete Azure Key Vault secrets, signed in with your own Microsoft account.
 
       - name: Combine the platforms under the version tags
         working-directory: ${{ runner.temp }}/digests

@@ -35,6 +35,8 @@ import {
   saveSecret,
 } from "~/lib/keyvault.server";
 import { type Field, type FieldErrors, parseSecretForm } from "~/lib/secret-form.server";
+import { SignInAgain } from "~/components/sign-in-again";
+import { requireSignIn } from "~/lib/auth.server";
 import type { Route } from "./+types/secret-edit";
 
 export function meta({ params }: Route.MetaArgs) {
@@ -49,8 +51,9 @@ export function headers(_: Route.HeadersArgs) {
 // Returns at once so the page opens immediately; the secret (read fresh on
 // every visit, never from the list cache) streams in when Key Vault answers.
 // Invalid names still fail right away with a 400.
-export function loader({ params }: Route.LoaderArgs) {
+export async function loader({ params, request }: Route.LoaderArgs) {
   checkSecretTarget(params.vaultName, params.secretName);
+  await requireSignIn(request);
   return {
     vaultName: params.vaultName,
     secretName: params.secretName,
@@ -135,7 +138,8 @@ export default function SecretEdit({ loaderData, actionData }: Route.ComponentPr
             ) : (
               <div className="mt-6 rounded-lg bg-destructive/10 px-4 py-3 text-destructive">
                 <p>{result.message}</p>
-                <Button asChild variant="link" className="mt-1 h-auto px-0">
+                {result.status === 401 && <SignInAgain className="mt-3" />}
+                <Button asChild variant="link" className="mt-1 flex h-auto w-fit px-0">
                   <Link to={listUrl}>
                     <ArrowLeft /> Back to the list
                   </Link>
@@ -451,7 +455,8 @@ export function ErrorBoundary({ error, params }: Route.ErrorBoundaryProps) {
         Could not open <span className="font-mono">{params.secretName}</span>
       </h1>
       <p className="mt-3 text-muted-foreground">{message}</p>
-      <Button asChild variant="link" className="mt-6 h-auto px-0">
+      {isRouteErrorResponse(error) && error.status === 401 && <SignInAgain className="mt-4" />}
+      <Button asChild variant="link" className="mt-6 flex h-auto w-fit px-0">
         <Link to={`/vaults/${params.vaultName}/secrets`}>
           <ArrowLeft /> Back to the secrets in {params.vaultName}
         </Link>

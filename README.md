@@ -1,17 +1,17 @@
 # Azure Key Vault Explorer
 
-A local web app to browse, edit and delete secrets in Azure Key Vault, using your own `az login`.
+A local web app to browse, edit and delete secrets in Azure Key Vault, signed in with your own Microsoft account.
 
 - List all secrets in a vault. Large vaults stream in, and lists are cached until you press Refresh.
 - Edit a secret's value in a code editor (JSON and `KEY=value` highlighting, search, line numbers), plus its content type, enabled state, dates and tags.
 - Delete secrets (soft delete only, so they stay recoverable for the vault's retention period).
 - Recently opened vaults on the start page.
 
-It acts with **your** Azure identity and has no login of its own, so it is meant to run on your own machine and be opened via `localhost` only.
+You sign in inside the app ("Sign in with Microsoft", the same browser sign-in as `az login`), and it acts with **your** Azure identity. It is meant to run on your own machine and be opened via `localhost` only.
 
 ## Run it with Docker (`kv`)
 
-Requirements: Docker, the Azure CLI, and `az login`. Nothing else: no clone of this repository. The image is public (`ghcr.io/pimjansen/azure-keyvault-secret-explorer`, linux/amd64 and linux/arm64), so no registry login is needed either.
+Requirements: Docker. Nothing else: no Azure CLI and no clone of this repository. The image is public (`ghcr.io/pimjansen/azure-keyvault-secret-explorer`, linux/amd64 and linux/arm64), so no registry login is needed either.
 
 Install the `kv` command (zsh or bash, macOS or Linux):
 
@@ -30,7 +30,7 @@ It downloads one file, the `kv` shell function, to `~/.config/kv/kv.sh`. It also
 
 ```sh
 # kv: Azure Key Vault Explorer in Docker. Paste into ~/.zshrc or ~/.bashrc.
-# Needs only Docker and `az login`; the image is public.
+# Needs only Docker; you sign in to Azure in the app. The image is public.
 #   kv          start (if needed) and open http://localhost:4280
 #   kv stop     stop it (saved lists and recent vaults are kept)
 #   kv update   pull the latest image and restart
@@ -49,14 +49,11 @@ kv() {
     *) echo "usage: kv [stop|update|logs|status]" >&2; return 2 ;;
   esac
   if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" != "true" ]; then
-    if [ ! -f "$HOME/.azure/msal_token_cache.json" ]; then
-      echo "kv: no Azure CLI login in ~/.azure. Run 'az login' first." >&2; return 1
-    fi
     docker rm -f "$name" >/dev/null 2>&1
-    # 127.0.0.1 only: the app acts with your Azure login. ~/.azure is your az login,
-    # the volume keeps saved secret lists (metadata only) and recent vaults.
+    # 127.0.0.1 only: the app acts with your Azure sign-in. The volume keeps that
+    # sign-in, saved secret lists (metadata only) and recent vaults.
     docker run -d --name "$name" --pull missing -p "127.0.0.1:$port:3000" \
-      -v "$HOME/.azure:/azure" -v kv-explorer-data:/data "$image" >/dev/null || return
+      -v kv-explorer-data:/data "$image" >/dev/null || return
     until curl -fs -o /dev/null "$url/"; do
       i=$((i + 1))
       if [ "$i" -gt 60 ]; then echo "kv: no answer on $url, see 'kv logs'." >&2; return 1; fi
@@ -86,13 +83,13 @@ What `kv` runs:
 ```sh
 docker run -d --name kv-explorer \
   -p 127.0.0.1:4280:3000 \
-  -v "$HOME/.azure:/azure" \
   -v kv-explorer-data:/data \
   ghcr.io/pimjansen/azure-keyvault-secret-explorer:latest
 ```
 
-- `~/.azure` is mounted so the Azure CLI inside the container reuses your login and refreshes its tokens. The image contains the Azure CLI for this, which is why it is large (about 1.3 GB).
-- The volume `/data` holds the cached secret lists (names and metadata, never values) and the recent vaults.
+- On the first visit, click **Sign in with Microsoft**. You come back to the app after signing in, and stay signed in (also after `kv update`) until you sign out on the start page.
+- The volume `/data` holds your sign-in (Microsoft's token cache, file mode 0600), the cached secret lists (names and metadata, never values) and the recent vaults. `docker volume rm kv-explorer-data` removes all of it.
+- The image is just Node and the app (no Azure CLI), so it is small.
 - The port is published on `127.0.0.1` only. Do not publish it on other interfaces.
 
 ## Security
@@ -101,6 +98,8 @@ docker run -d --name kv-explorer \
 - Changes (save, delete, refresh) are only accepted from the app's own pages (Origin and `Sec-Fetch-Site` checks), so other sites cannot submit forms to it.
 - Secret values are only sent to the browser on a secret's edit page, with `Cache-Control: no-store`, and are never cached or logged by the app.
 - The app never purges deleted secrets.
+- Sign-in asks Microsoft only for Key Vault access (`https://vault.azure.net/.default`); the app cannot use your sign-in for anything else. It uses the Azure CLI's public client ID, as Microsoft's own SDKs do, so your sign-in logs show it as *Microsoft Azure CLI*. Set `KV_CLIENT_ID` (a public client app registration with redirect URI `http://localhost`) and optionally `KV_TENANT_ID` to use your own.
+- After signing in, Microsoft sends you back to `http://localhost:<port>` (Microsoft accepts no other return address for this client). Signing in through another host name from `ALLOWED_HOSTS` therefore ends on `localhost`.
 
 ## Development
 
@@ -116,7 +115,7 @@ task docker:run  # build the image for this machine and start it like kv does
 task             # list all tasks
 ```
 
-Locally (without Docker) the app uses your `az login` directly.
+Locally (without Docker) you sign in in the app the same way; the sign-in is kept in `.cache/keyvault/_auth.json`.
 
 ## CI and releases
 
