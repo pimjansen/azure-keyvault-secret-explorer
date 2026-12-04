@@ -264,6 +264,7 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
                   onClick={() => setShowValue((v) => !v)}
                   aria-controls="value"
                   aria-expanded={showValue}
+                  className={showValue ? "text-highlight hover:text-highlight" : undefined}
                 >
                   {showValue ? <EyeOff /> : <Eye />}
                   {showValue ? "Hide value" : "Show value"}
@@ -402,7 +403,7 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
         </fieldset>
 
         <div className="flex items-center gap-3 border-t pt-6">
-          <Button type="submit" disabled={readOnly || !dirty || saving}>
+          <Button type="submit" variant="cta" disabled={readOnly || !dirty || saving}>
             {saving ? (
               <>
                 <Loader2 className="animate-spin" /> Saving…

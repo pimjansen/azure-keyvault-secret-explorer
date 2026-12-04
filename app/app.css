@@ -64,6 +64,8 @@ html {
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-highlight: var(--highlight);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -88,72 +90,87 @@ html {
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
+  /* Palette, 60/30/10:
+       cream      #EEE5D4  60%  backgrounds
+       dark green #1D4A35  30%  text, buttons, borders
+       red        #F2462E  10%  extreme highlights only: the main call to
+                                action, keyboard focus, toggled tools, errors
+     Other tokens are tints of these three (mixes or transparency), never new
+     hues. Dark mode (below) swaps cream and green. */
+  --cream: #eee5d4;
+  --green: #1d4a35;
+  --red: #f2462e;
+
+  --background: var(--cream);
+  --foreground: var(--green);
+  --card: #f5efe5; /* cream lightened, so cards and dialogs lift off the page */
+  --card-foreground: var(--green);
+  --popover: #f5efe5;
+  --popover-foreground: var(--green);
+  --primary: var(--green);
+  --primary-foreground: var(--cream);
+  --secondary: #ddd9c7; /* green 8% over cream */
+  --secondary-foreground: var(--green);
+  --muted: #ddd9c7;
+  --muted-foreground: #476955; /* green 80% over cream: 4.9:1 on cream */
+  --accent: #ddd9c7;
+  --accent-foreground: var(--green);
+  --destructive: var(--red);
+  --highlight: var(--red);
+  --highlight-foreground: var(--cream);
+  --border: rgb(29 74 53 / 22%);
+  --input: rgb(29 74 53 / 45%);
+  --ring: var(--red);
+  --chart-1: var(--green);
+  --chart-2: var(--red);
+  --chart-3: #476955;
+  --chart-4: #8a9a86;
+  --chart-5: #ddd9c7;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --sidebar: #f5efe5;
+  --sidebar-foreground: var(--green);
+  --sidebar-primary: var(--green);
+  --sidebar-primary-foreground: var(--cream);
+  --sidebar-accent: #ddd9c7;
+  --sidebar-accent-foreground: var(--green);
+  --sidebar-border: rgb(29 74 53 / 22%);
+  --sidebar-ring: var(--red);
 }
 
 @media (prefers-color-scheme: dark) {
 :root {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: var(--green);
+  --foreground: var(--cream);
+  --card: #173b2a; /* green 20% darker */
+  --card-foreground: var(--cream);
+  --popover: #173b2a;
+  --popover-foreground: var(--cream);
+  --primary: var(--cream);
+  --primary-foreground: var(--green);
+  --secondary: #325a45; /* cream 10% over green */
+  --secondary-foreground: var(--cream);
+  --muted: #325a45;
+  --muted-foreground: #afb6a4; /* cream 70% over green: 4.8:1 on green */
+  --accent: #325a45;
+  --accent-foreground: var(--cream);
+  --destructive: var(--red);
+  --highlight: var(--red);
+  --highlight-foreground: var(--cream);
+  --border: rgb(238 229 212 / 18%);
+  --input: rgb(238 229 212 / 35%);
+  --ring: var(--red);
+  --chart-1: var(--cream);
+  --chart-2: var(--red);
+  --chart-3: #afb6a4;
+  --chart-4: #6f8a78;
+  --chart-5: #325a45;
+  --sidebar: #173b2a;
+  --sidebar-foreground: var(--cream);
+  --sidebar-primary: var(--cream);
+  --sidebar-primary-foreground: var(--green);
+  --sidebar-accent: #325a45;
+  --sidebar-accent-foreground: var(--cream);
+  --sidebar-border: rgb(238 229 212 / 18%);
+  --sidebar-ring: var(--red);
 }
 }

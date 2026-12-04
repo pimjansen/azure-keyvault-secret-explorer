@@ -112,7 +112,8 @@ function Account({ user }: { user: Route.ComponentProps["loaderData"]["user"] })
           Sign in with the Microsoft account you use for Azure. The app only asks for
           access to Key Vault, and keeps the sign-in on this computer.
         </p>
-        <Button asChild className="mt-3">
+        {/* Signed out, this is the page's main call to action (red). */}
+        <Button asChild variant="cta" className="mt-3">
           {/* A full page load: the sign-in continues on Microsoft's site. */}
           <Link to="/auth/login" reloadDocument>
             <LogIn /> Sign in with Microsoft
@@ -161,7 +162,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             aria-describedby={loaderData.error ? "vault-error" : undefined}
             className="flex-1"
           />
-          <Button type="submit" disabled={opening}>
+          <Button type="submit" variant={loaderData.user ? "cta" : "default"} disabled={opening}>
             {opening ? (
               <>
                 <Loader2 className="animate-spin" /> Opening…
