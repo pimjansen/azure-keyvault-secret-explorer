@@ -342,9 +342,9 @@ export default function VaultSecrets({ loaderData }: Route.ComponentProps) {
       {items.length === 0 && !firstLoad ? (
         <p className="mt-8 text-muted-foreground">This vault has no secrets.</p>
       ) : (
-        <div className="mt-6 overflow-hidden rounded-lg border">
+        <div className="mt-6 overflow-hidden rounded-xl border bg-card shadow-sm">
           <Table>
-            <TableHeader>
+            <TableHeader className="bg-muted">
               <TableRow>
                 {/* Name takes the free space; tags are on the edit page only, so the
                     action buttons always fit next to the dates. */}
@@ -355,7 +355,7 @@ export default function VaultSecrets({ loaderData }: Route.ComponentProps) {
                 <TableHead className="min-w-40">Expires</TableHead>
                 {/* Pinned to the right edge so the actions stay visible when
                     a long name makes the table scroll sideways. */}
-                <TableHead className="sticky right-0 bg-background">
+                <TableHead className="sticky right-0 bg-muted">
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
@@ -392,7 +392,7 @@ export default function VaultSecrets({ loaderData }: Route.ComponentProps) {
                     {formatDate(s.expiresOn)}
                     {s.expired && " (expired)"}
                   </TableCell>
-                  <TableCell className="sticky right-0 w-0 bg-background py-1 text-right">
+                  <TableCell className="sticky right-0 w-0 bg-card py-1 text-right">
                     <div className="flex justify-end gap-0.5">
                       <Tooltip>
                         <TooltipTrigger asChild>

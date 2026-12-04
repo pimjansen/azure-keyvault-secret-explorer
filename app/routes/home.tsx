@@ -1,4 +1,4 @@
-import { Clock, KeyRound, Loader2, LogIn, LogOut, X } from "lucide-react";
+import { Clock, KeyRound, Loader2, LogIn, X } from "lucide-react";
 import { Form, Link, data, redirect, useFetcher, useNavigation } from "react-router";
 
 import { Button } from "~/components/ui/button";
@@ -69,12 +69,14 @@ function RecentVaultRow({ vault }: { vault: RecentVault }) {
   // Hidden as soon as the remove is sent; the reloaded list confirms it.
   if (remover.state !== "idle") return null;
   return (
-    <li className="flex items-center gap-1 rounded-lg hover:bg-muted">
+    <li className="flex items-center gap-1 transition-colors hover:bg-muted/60">
       <Link
         to={`/vaults/${vault.name}/secrets`}
-        className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2"
+        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3"
       >
-        <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-secondary text-secondary-foreground">
+          <KeyRound className="size-4" aria-hidden />
+        </span>
         <span className="truncate font-mono text-sm">{vault.name}</span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground">
           {vault.secretCount !== null && vault.fetchedAt !== null
@@ -82,7 +84,7 @@ function RecentVaultRow({ vault }: { vault: RecentVault }) {
             : "not fetched yet"}
         </span>
       </Link>
-      <remover.Form method="post" className="pr-1">
+      <remover.Form method="post" className="pr-2">
         <input type="hidden" name="intent" value="remove-recent" />
         <input type="hidden" name="name" value={vault.name} />
         <Tooltip>
@@ -107,12 +109,13 @@ function RecentVaultRow({ vault }: { vault: RecentVault }) {
 function Account({ user }: { user: Route.ComponentProps["loaderData"]["user"] }) {
   if (!user) {
     return (
-      <div className="mt-6 rounded-lg border p-4">
+      <div className="mt-6 rounded-xl border bg-card p-5 shadow-sm">
         <p className="text-sm text-muted-foreground">
           Sign in with the Microsoft account you use for Azure. The app only asks for
           access to Key Vault, and keeps the sign-in on this computer.
         </p>
-        <Button asChild className="mt-3">
+        {/* Signed out, this is the page's main call to action (red). */}
+        <Button asChild variant="cta" className="mt-3">
           {/* A full page load: the sign-in continues on Microsoft's site. */}
           <Link to="/auth/login" reloadDocument>
             <LogIn /> Sign in with Microsoft
@@ -121,33 +124,25 @@ function Account({ user }: { user: Route.ComponentProps["loaderData"]["user"] })
       </div>
     );
   }
-  return (
-    <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-      <span className="truncate">
-        Signed in as <span className="text-foreground">{user.name ?? user.username}</span>
-        {user.name && <> ({user.username})</>}
-      </span>
-      <Form method="post" action="/auth/logout" className="ml-auto shrink-0">
-        <Button type="submit" variant="ghost" size="xs">
-          <LogOut /> Sign out
-        </Button>
-      </Form>
-    </div>
-  );
+  // Signed in: the account and sign-out are in the app bar (root.tsx).
+  return null;
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {
   const opening = useNavigation().state !== "idle";
   return (
-    <main className="mx-auto max-w-xl px-6 pt-24">
-      <h1 className="font-heading text-2xl font-semibold">Azure Key Vault Explorer</h1>
+    <main className="mx-auto max-w-xl px-6 pt-16 pb-16">
+      <h1 className="font-heading text-3xl font-semibold tracking-tight">Open a Key Vault</h1>
+      <p className="mt-2 text-muted-foreground">
+        Browse, edit and delete secrets with your own Azure account.
+      </p>
       {loaderData.signInError && (
         <p role="alert" className="mt-4 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
           {loaderData.signInError}
         </p>
       )}
       <Account user={loaderData.user} />
-      <Form method="get" className="mt-6 flex flex-col gap-2">
+      <Form method="get" className="mt-6 flex flex-col gap-2 rounded-xl border bg-card p-5 shadow-sm">
         <Label htmlFor="vault">Key Vault name</Label>
         <div className="flex gap-2">
           <Input
@@ -161,7 +156,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
             aria-describedby={loaderData.error ? "vault-error" : undefined}
             className="flex-1"
           />
-          <Button type="submit" disabled={opening}>
+          <Button type="submit" variant={loaderData.user ? "cta" : "default"} disabled={opening}>
             {opening ? (
               <>
                 <Loader2 className="animate-spin" /> Opening…
@@ -186,7 +181,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
           >
             <Clock className="size-4" aria-hidden /> Recent vaults
           </h2>
-          <ul className="flex flex-col gap-0.5">
+          <ul className="divide-y overflow-hidden rounded-xl border bg-card shadow-sm">
             {loaderData.recent.map((vault) => (
               <RecentVaultRow key={vault.name} vault={vault} />
             ))}

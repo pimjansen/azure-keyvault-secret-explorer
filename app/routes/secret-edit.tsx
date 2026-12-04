@@ -244,7 +244,10 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
         </p>
       )}
 
-      <Form method="post" className="mt-6 flex min-w-0 flex-col gap-6">
+      <Form
+        method="post"
+        className="mt-6 flex min-w-0 flex-col gap-6 rounded-xl border bg-card p-6 shadow-sm"
+      >
         <input type="hidden" name="version" value={secret.version ?? ""} />
         {/* Only a changed value is sent: no value means "keep it". */}
         {valueChanged && <input type="hidden" name="value" value={form.value} />}
@@ -264,6 +267,7 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
                   onClick={() => setShowValue((v) => !v)}
                   aria-controls="value"
                   aria-expanded={showValue}
+                  className="aria-expanded:text-highlight hover:aria-expanded:text-highlight"
                 >
                   {showValue ? <EyeOff /> : <Eye />}
                   {showValue ? "Hide value" : "Show value"}
@@ -402,7 +406,7 @@ function SecretForm({ secret, listUrl }: { secret: SecretDetail; listUrl: string
         </fieldset>
 
         <div className="flex items-center gap-3 border-t pt-6">
-          <Button type="submit" disabled={readOnly || !dirty || saving}>
+          <Button type="submit" variant="cta" disabled={readOnly || !dirty || saving}>
             {saving ? (
               <>
                 <Loader2 className="animate-spin" /> Saving…

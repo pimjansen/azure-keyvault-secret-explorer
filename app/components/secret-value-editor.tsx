@@ -91,6 +91,8 @@ export function SecretValueEditor({ labelledBy, value, onChange }: Props) {
             id="wrap-lines"
             checked={wrap}
             onCheckedChange={(checked) => setWrap(checked === true)}
+            // A toggled tool: highlight colour when on.
+            className="data-checked:border-highlight data-checked:bg-highlight data-checked:text-highlight-foreground dark:data-checked:bg-highlight"
           />
           <Label htmlFor="wrap-lines" className="text-xs font-normal text-muted-foreground">
             Wrap long lines

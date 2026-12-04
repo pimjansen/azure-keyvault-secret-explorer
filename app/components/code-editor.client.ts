@@ -54,22 +54,35 @@ const base = EditorView.theme({
     borderRight: "1px solid var(--border)",
   },
   // Trailing whitespace is part of the secret and easy to miss: make it visible.
-  ".cm-trailingSpace": { backgroundColor: "rgb(239 68 68 / 0.35)" },
+  ".cm-trailingSpace": { backgroundColor: "color-mix(in srgb, var(--highlight) 40%, transparent)" },
 });
+
+// Active line and selection in tints of the text colour (the palette's green
+// or cream), instead of CodeMirror's blue and grey. Used by both schemes.
+const tints = {
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--foreground) 5%, transparent)" },
+  ".cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--foreground) 12%, transparent)" },
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
+    { backgroundColor: "color-mix(in srgb, var(--foreground) 20%, transparent)" },
+  ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--foreground)" },
+};
 
 const light: Extension = [
   syntaxHighlighting(defaultHighlightStyle),
+  EditorView.theme(tints),
 ];
 const dark: Extension = [
   oneDark,
   EditorView.theme(
     {
-      "&": { backgroundColor: "transparent" },
+      // One Dark's syntax colours, but the app's own text colour.
+      "&": { backgroundColor: "transparent", color: "var(--foreground)" },
       ".cm-gutters": {
         backgroundColor: "var(--muted)",
         color: "var(--muted-foreground)",
         borderRight: "1px solid var(--border)",
       },
+      ...tints,
     },
     { dark: true },
   ),
