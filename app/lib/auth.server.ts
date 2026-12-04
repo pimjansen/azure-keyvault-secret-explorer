@@ -80,9 +80,15 @@ function msal(): PublicClientApplication {
   return client;
 }
 
+/**
+ * The signed-in account in its home tenant. After tokens for vaults in other
+ * tenants (guest access), MSAL lists the same account once per tenant; the
+ * home entry is the one whose homeAccountId ("<object id>.<tenant id>") ends
+ * in its own tenant.
+ */
 async function account(): Promise<AccountInfo | null> {
   const accounts = await msal().getTokenCache().getAllAccounts();
-  return accounts[0] ?? null;
+  return accounts.find((a) => a.homeAccountId.endsWith(`.${a.tenantId}`)) ?? accounts[0] ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -200,18 +206,22 @@ export async function signOut(): Promise<void> {
 
 /**
  * Key Vault tokens for the signed-in account, refreshed silently. Key Vault's
- * challenge names the vault's tenant, which is used as the authority (guest
- * access to vaults in other tenants).
+ * challenge names the vault's tenant (guest access to vaults in other tenants).
+ * The account passed to MSAL must carry that tenant too: MSAL looks up cached
+ * tokens by the account's tenant, so with only the authority changed it hands
+ * back the home tenant's token, which Key Vault refuses ("AKV10032: Invalid
+ * issuer").
  */
 export const credential: TokenCredential = {
   async getToken(scopes: string | string[], options?: GetTokenOptions): Promise<AccessToken> {
     const a = await account();
     if (!a) throw new SignInRequiredError();
     try {
+      const tenant = options?.tenantId;
       const result = await msal().acquireTokenSilent({
-        account: a,
+        account: tenant ? { ...a, tenantId: tenant } : a,
         scopes: Array.isArray(scopes) ? scopes : [scopes],
-        authority: options?.tenantId ? `${AUTHORITY_HOST}/${options.tenantId}` : undefined,
+        authority: tenant ? `${AUTHORITY_HOST}/${tenant}` : undefined,
       });
       if (!result?.accessToken) throw new SignInRequiredError(SIGN_IN_EXPIRED);
       return { token: result.accessToken, expiresOnTimestamp: result.expiresOn?.getTime() ?? Date.now() + 60_000 };
